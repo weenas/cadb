@@ -31,10 +31,124 @@ configure with `-DBUILD_SHARED_LIBS=ON`; package both the sample facade and its
 `cadb` shared-library dependency where the platform requires it. Static linking
 is usually simpler for iOS and Android JNI.
 
+## Android CMake integration
+
+Add cadb to the native CMake project used by Gradle, then link the JNI library
+against `cadb::cadb`. The small model-query sample also compiles its example C
+facade into the JNI library:
+
+```cmake
+set(CADB_ROOT "${CMAKE_CURRENT_LIST_DIR}/path/to/cadb")
+add_subdirectory("${CADB_ROOT}" cadb)
+
+add_library(cadb_jni SHARED
+    "${CADB_ROOT}/examples/languages/android/cadb_jni.c"
+    "${CADB_ROOT}/examples/languages/cadb_sample.c"
+)
+target_include_directories(cadb_jni PRIVATE
+    "${CADB_ROOT}/examples/languages"
+)
+target_link_libraries(cadb_jni PRIVATE cadb::cadb)
+```
+
+Point the app module's `externalNativeBuild.cmake.path` at this top-level
+`CMakeLists.txt`, and select the ABIs the app ships. Android's CMake/NDK
+workflow supports composing native subprojects with `add_subdirectory()` and
+linking their targets with `target_link_libraries()` ([Android NDK guide](https://developer.android.com/studio/projects/configure-cmake)).
+Keep JNI network work off the UI thread. For production, convert C error codes
+to typed Java/Kotlin results rather than returning `null`.
+
+## iOS Xcode and XCFramework integration
+
+Build static device and simulator archives with separate CMake/Ninja build
+trees. Set `CADB_ROOT` to the checked-out cadb directory. CMake supports iOS
+cross-compilation with Xcode, Ninja, or Unix Makefiles; Ninja gives each SDK a
+simple, predictable archive path in this example:
+
+```sh
+cmake -S . -B build/ios-device -G Ninja \
+  -DCMAKE_SYSTEM_NAME=iOS \
+  -DCMAKE_OSX_SYSROOT=iphoneos \
+  -DCMAKE_OSX_ARCHITECTURES=arm64 \
+  -DCADB_BUILD_TESTS=OFF -DCADB_BUILD_EXAMPLES=OFF \
+  -DCADB_ENABLE_INSTALL=OFF
+cmake --build build/ios-device --target cadb --parallel
+
+cmake -S . -B build/ios-simulator -G Ninja \
+  -DCMAKE_SYSTEM_NAME=iOS \
+  -DCMAKE_OSX_SYSROOT=iphonesimulator \
+  -DCMAKE_OSX_ARCHITECTURES=arm64 \
+  -DCADB_BUILD_TESTS=OFF -DCADB_BUILD_EXAMPLES=OFF \
+  -DCADB_ENABLE_INSTALL=OFF
+cmake --build build/ios-simulator --target cadb --parallel
+
+xcodebuild -create-xcframework \
+  -library build/ios-device/libcadb.a -headers include \
+  -library build/ios-simulator/libcadb.a -headers include \
+  -output build/Cadb.xcframework
+```
+
+Add `Cadb.xcframework` to the Xcode app target's linked frameworks and
+libraries. Add a bridging header containing `#include <cadb/cadb.h>` for Swift,
+or include the public header from Objective-C. Apple documents static-library
+packaging with `xcodebuild -create-xcframework -library ... -headers ...`
+([XCFramework guide](https://developer.apple.com/documentation/xcode/creating-a-multi-platform-binary-framework-bundle));
+CMake documents iOS cross-compilation and supported generators
+([CMake toolchain guide](https://cmake.org/cmake/help/latest/manual/cmake-toolchains.7.html#cross-compiling-for-ios-tvos-visionos-or-watchos)).
+
+## AUTH, TLS, and cancellation callbacks
+
+The mobile key adapter in [mobile/auth_adapter.c](mobile/auth_adapter.c) binds
+platform-owned key operations to `cadb_auth_provider_t` without copying a
+private key into cadb:
+
+```c
+cadb_mobile_key_ops_t key_ops = {
+    .context = platform_key_store,
+    .sign_sha1_digest = platform_sign_adb_digest,
+    .get_adb_public_key = platform_copy_adb_public_key,
+};
+cadb_config_t config = { .net = net, .socket_handle = socket_handle };
+if (cadb_mobile_auth_bind(&config, &key_ops) != CADB_OK) return;
+if (cadb_create(&config, &adb) != CADB_OK) return;
+```
+
+Keep `key_ops` and its context alive until the session is destroyed. The signing
+callback receives ADB's 20-byte SHA-1 challenge and must return an RSA
+PKCS#1 v1.5 `DigestInfo(SHA-1)` signature without hashing the challenge a
+second time; the public-key callback returns the ADB-encoded public key. On
+iOS, implement those operations with the app's Keychain/SecKey identity. On
+Android, keep the private key in Android Keystore and bridge the signing result
+back through JNI. The callback contract is the same on both platforms; the
+OpenSSL CLI sample shows the digest-signing semantics.
+
+For TLS, provide the complete `cadb_net_ops_t` custom transport when the
+platform owns the socket. Its `connect` callback may return an already-TLS
+connected handle after the app performs pairing and peer validation. The
+optional `start_tls` callback is for the ADB STLS upgrade and must perform
+certificate/peer validation itself. Both forms must honor the supplied timeout
+and cancellation token. Pairing and wireless-debugging identity management are
+outside cadb.
+
+Create one `cadb_cancel_t` for the background operation and pass it to connect,
+stream, or task calls. A cancel button may call `cadb_cancel_trigger()` from
+the UI thread; wait for the worker to return before destroying the token. Do
+not destroy or replace a token while a call is still using it.
+
+## MIT notice in closed-source apps
+
+cadb's MIT license permits use in closed-source applications. When distributing
+the library or substantial portions of it, include the repository's
+[`LICENSE`](../../LICENSE) copyright and permission notice in the app's
+third-party notices or open-source licenses screen. The license does not
+require publishing the host application's source code. See the
+[MIT License text](https://opensource.org/license/mit).
+
 ## Samples
 
 | Language / bridge | Example | Integration note |
 | --- | --- | --- |
+| C AUTH adapter | [auth_adapter.c](mobile/auth_adapter.c) | Binds native key-store callbacks without exposing private keys to cadb. |
 | C++ | [query_model.cpp](cpp/query_model.cpp) | Links to the C facade; cadb's public headers use `extern "C"`. |
 | Objective-C | [query_model.m](objc/query_model.m) | Calls the C ABI directly from an Apple native source file. |
 | Swift | [QueryModel.swift](swift/QueryModel.swift) | Add `cadb_sample.h` to a bridging header and link the facade. |
@@ -46,13 +160,14 @@ is usually simpler for iOS and Android JNI.
 
 ### Android JNI wiring
 
-Add cadb as a CMake subdirectory in the Android app's native build and link the
-JNI shared library against the static sample facade:
+For a production JNI library, add cadb as a CMake subdirectory and link directly
+against the core target. The complete sample wiring is in
+[Android CMake integration](#android-cmake-integration).
 
 ```cmake
 add_subdirectory(path/to/cadb cadb)
 add_library(cadb_jni SHARED android/cadb_jni.c)
-target_link_libraries(cadb_jni PRIVATE cadb_language_sample)
+target_link_libraries(cadb_jni PRIVATE cadb::cadb)
 ```
 
 The Java class loads `cadb_jni`; keep network calls off the Android UI thread.
