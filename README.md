@@ -78,6 +78,7 @@ cadb/
 │       ├── android/             # JNI / Java
 │       ├── cpp/                 # C++
 │       ├── flutter/             # Dart FFI
+│       ├── mobile/              # Native AUTH callback adapter
 │       ├── objc/                # Objective-C
 │       ├── python/              # ctypes
 │       ├── react-native/        # JavaScript native-module call
