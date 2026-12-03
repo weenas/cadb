@@ -155,8 +155,10 @@ CADB_API cadb_err_t cadb_stream_write(cadb_stream_t *stream,
                                       const uint8_t *data, size_t length,
                                       const cadb_cancel_t *cancel);
 /**
- * Reads the next bytes from a stream. *out_read == 0 means the peer closed
- * the stream (end of stream); any further read also returns 0.
+ * Reads the next bytes from a stream. A zero-capacity read is a no-op and
+ * returns *out_read == 0 without consuming data. With nonzero capacity,
+ * *out_read == 0 means the peer closed the stream; any further read also
+ * returns 0.
  */
 CADB_API cadb_err_t cadb_stream_read(cadb_stream_t *stream, uint8_t *buffer,
                                      size_t capacity, size_t *out_read,
