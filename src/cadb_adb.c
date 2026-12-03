@@ -450,6 +450,9 @@ cadb_err_t cadb_stream_read(cadb_stream_t *stream, uint8_t *buffer,
         return CADB_ERR_INVALID_ARGUMENT;
     }
     *out_read = 0;
+    if (capacity == 0u) {
+        return CADB_OK;
+    }
 
     if (stream->read_off < stream->read_len) {
         size_t avail = stream->read_len - stream->read_off;
