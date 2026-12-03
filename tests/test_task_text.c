@@ -110,7 +110,7 @@ static cadb_err_t mock_send(void *context, cadb_socket_t handle,
                      0u);
     } else if (packet.command == CADB_CMD_OPEN) {
         uint32_t remote = ++peer->remote_id;
-        uint8_t exit_payload[4] = {0, 0, 0, 0};
+        uint8_t exit_payload = 0u;
 
         queue_packet(peer, CADB_CMD_OKAY, remote, packet.arg0, NULL, 0u);
         if (peer->emit_device_info) {
@@ -121,8 +121,7 @@ static cadb_err_t mock_send(void *context, cadb_socket_t handle,
                             (uint32_t)(sizeof(props) - 1u));
             peer->emit_device_info = false;
         }
-        queue_v2_record(peer, remote, packet.arg0, 3u, exit_payload,
-                        sizeof(exit_payload));
+        queue_v2_record(peer, remote, packet.arg0, 3u, &exit_payload, 1u);
         queue_packet(peer, CADB_CMD_CLSE, remote, packet.arg0, NULL, 0u);
     }
     return CADB_OK;

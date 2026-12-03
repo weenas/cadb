@@ -42,7 +42,7 @@ typedef enum cadb_auth_type {
  * Shell v2 sub-packet ids (AOSP shell_service.cpp). A shell v2 stream is a
  * sequence of these records: 1-byte id, 4-byte little-endian payload length,
  * payload. The device sends stdout (1) / stderr (2) records followed by a
- * single exit record (3, 4-byte little-endian exit code), then closes the
+ * single exit record (3, one-byte exit code), then closes the
  * stream. Records may split across ADB packets at any byte boundary.
  */
 #define CADB_SHELL_V2_STDIN 0u

@@ -621,7 +621,7 @@ typedef struct cadb_shell_v2_parser {
     uint8_t id;
     uint32_t payload_len;
     uint32_t payload_done;
-    uint8_t exit_buf[4];
+    uint8_t exit_code;
 } cadb_shell_v2_parser_t;
 
 static uint64_t add_saturating_u64(uint64_t value, size_t increment)
@@ -665,7 +665,7 @@ static cadb_err_t shell_v2_feed(cadb_shell_v2_parser_t *parser,
                 return CADB_ERR_PROTOCOL;
             }
             if (parser->id == CADB_SHELL_V2_EXIT &&
-                parser->payload_len != 4u) {
+                parser->payload_len != 1u) {
                 return CADB_ERR_PROTOCOL;
             }
         }
@@ -691,14 +691,14 @@ static cadb_err_t shell_v2_feed(cadb_shell_v2_parser_t *parser,
                 *stderr_used += copy;
             }
         } else {
-            memcpy(parser->exit_buf + parser->payload_done, data + off, take);
+            parser->exit_code = data[off];
         }
         parser->payload_done += (uint32_t)take;
         off += take;
 
         if (parser->payload_done == parser->payload_len) {
             if (parser->id == CADB_SHELL_V2_EXIT && !*exit_seen) {
-                *exit_code = (int)(int32_t)cadb_load_le32(parser->exit_buf);
+                *exit_code = (int)parser->exit_code;
                 *exit_seen = true;
             }
             parser->header_len = 0;
