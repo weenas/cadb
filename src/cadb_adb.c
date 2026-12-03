@@ -267,7 +267,13 @@ cadb_err_t cadb_connect(cadb_t *adb, const cadb_cancel_t *cancel)
             break;
         }
 
-        if (auth_round++ == 0u && adb->config.auth.sign != NULL) {
+        if (auth_round >= CADB_MAX_AUTH_ROUNDS) {
+            err = CADB_ERR_AUTH;
+            break;
+        }
+        ++auth_round;
+
+        if (auth_round == 1u && adb->config.auth.sign != NULL) {
             uint8_t signature[4096];
             size_t sig_len = 0;
 

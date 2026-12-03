@@ -14,6 +14,8 @@ extern "C" {
 #define CADB_PROTOCOL_MIN_VERSION 0x01000000u
 #define CADB_PROTOCOL_VERSION 0x01000001u
 #define CADB_STLS_VERSION 0x01000000u
+/* At most one signature challenge and one public-key challenge per session. */
+#define CADB_MAX_AUTH_ROUNDS 2u
 
 typedef struct cadb_session cadb_t;
 typedef struct cadb_stream cadb_stream_t;

@@ -31,7 +31,7 @@ Use cadb from **C/C++, Swift/Objective-C, Android JNI, Flutter/Dart FFI, React N
 
 ## Core capabilities
 
-- **Direct ADB/TCP client**: 24-byte packet framing, CNXN negotiation, callback-based AUTH, optional STLS upgrade, and serialized streams.
+- **Direct ADB/TCP client**: 24-byte packet framing, CNXN negotiation, callback-based AUTH (at most `CADB_MAX_AUTH_ROUNDS` token challenges), optional STLS upgrade, and serialized streams.
 - **Application-ready shell**: Shell v2 captures stdout/stderr separately and returns the device command's exit status.
 - **File and APK workflows**: SYNC pushes files in chunks up to 65536 bytes, reports progress, supports cancellation, and best-effort cleans up failed remote transfers; task helpers add APK installation and device operations.
 - **Portable C API**: Opaque handles and a C ABI designed for C++, Swift/Objective-C, JNI, and FFI callers.
