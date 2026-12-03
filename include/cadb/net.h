@@ -45,7 +45,9 @@ typedef struct cadb_net_ops {
 
 /**
  * Transport configuration.
- * - ops == NULL selects the built-in POSIX TCP backend (if compiled in).
+ * - ops == NULL selects the built-in POSIX TCP backend (if compiled in), or
+ *   returns CADB_ERR_NOT_SUPPORTED and leaves *out_net == NULL when no
+ *   built-in backend is available.
  * - ops and context are borrowed and must outlive cadb_net_t.
  * - A successful connect returns a socket handle owned by the caller;
  *   cadb_net_destroy does not close outstanding handles.
@@ -82,6 +84,7 @@ CADB_API cadb_err_t cadb_net_receive_exact(cadb_net_t *net,
                                            uint32_t timeout_ms,
                                            const cadb_cancel_t *cancel);
 CADB_API void cadb_net_close(cadb_net_t *net, cadb_socket_t handle);
+/* Returns CADB_ERR_NOT_SUPPORTED when the transport has no start_tls hook. */
 CADB_API cadb_err_t cadb_net_start_tls(cadb_net_t *net, cadb_socket_t handle,
                                        uint32_t timeout_ms,
                                        const cadb_cancel_t *cancel);
