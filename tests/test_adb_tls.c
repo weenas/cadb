@@ -100,8 +100,56 @@ static cadb_err_t mock_start_tls(void *context, cadb_socket_t handle,
     return mock->tls_result;
 }
 
+static void assert_invalid_cnxn(uint32_t version, uint32_t max_payload)
+{
+    tls_mock_t mock = {0};
+    cadb_net_ops_t ops = {mock_connect, mock_send, mock_receive, mock_close,
+                          mock_start_tls};
+    cadb_net_config_t net_config = {&ops, &mock, 1000u};
+    cadb_config_t adb_config = {0};
+    cadb_net_t *net = NULL;
+    cadb_t *adb = NULL;
+
+    queue_packet(&mock, CADB_CMD_CNXN, version, max_payload);
+    assert(cadb_net_create(&net_config, &net) == CADB_OK);
+    adb_config.net = net;
+    adb_config.socket_handle = 7;
+    assert(cadb_create(&adb_config, &adb) == CADB_OK);
+    assert(cadb_connect(adb, NULL) == CADB_ERR_PROTOCOL);
+    assert(!cadb_is_connected(adb));
+    cadb_destroy(adb);
+    cadb_net_destroy(net);
+}
+
+static void test_cnxn_version_and_payload_validation(void)
+{
+    /* The minimum historical version remains supported. */
+    tls_mock_t mock = {0};
+    cadb_net_ops_t ops = {mock_connect, mock_send, mock_receive, mock_close,
+                          mock_start_tls};
+    cadb_net_config_t net_config = {&ops, &mock, 1000u};
+    cadb_config_t adb_config = {0};
+    cadb_net_t *net = NULL;
+    cadb_t *adb = NULL;
+
+    queue_packet(&mock, CADB_CMD_CNXN, CADB_PROTOCOL_MIN_VERSION, 4096u);
+    assert(cadb_net_create(&net_config, &net) == CADB_OK);
+    adb_config.net = net;
+    adb_config.socket_handle = 7;
+    assert(cadb_create(&adb_config, &adb) == CADB_OK);
+    assert(cadb_connect(adb, NULL) == CADB_OK);
+    assert(cadb_is_connected(adb));
+    cadb_destroy(adb);
+    cadb_net_destroy(net);
+
+    assert_invalid_cnxn(CADB_PROTOCOL_MIN_VERSION - 1u, 4096u);
+    assert_invalid_cnxn(CADB_PROTOCOL_VERSION + 1u, 4096u);
+    assert_invalid_cnxn(CADB_PROTOCOL_VERSION, 0u);
+}
+
 int main(void)
 {
+    test_cnxn_version_and_payload_validation();
     tls_mock_t mock = {0};
     cadb_net_ops_t ops = {mock_connect, mock_send, mock_receive, mock_close,
                           mock_start_tls};
