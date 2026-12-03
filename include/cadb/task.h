@@ -12,6 +12,8 @@ typedef struct cadb_task_runner cadb_task_runner_t;
 /* Called synchronously during APK transfer. Returning non-CADB_OK cancels it. */
 typedef cadb_err_t (*cadb_task_progress_fn)(void *context, uint64_t task_id,
                                             const cadb_progress_t *progress);
+typedef void (*cadb_task_update_fn)(void *context,
+                                    const cadb_task_info_t *task);
 
 /**
  * Task runner configuration.
@@ -19,19 +21,26 @@ typedef cadb_err_t (*cadb_task_progress_fn)(void *context, uint64_t task_id,
  * - Task operations execute synchronously and poll cancel during blocking steps.
  * - progress receives APK transfer updates associated with the install task ID.
  *   Callback errors abort transfer and are returned to the caller.
+ * - update receives synchronous task-stage notifications (including transfer,
+ *   install, cleanup, and the final result) using progress_context. It is an
+ *   observer and its return path cannot alter task execution.
  */
 typedef struct cadb_task_config {
     cadb_t *adb;
     cadb_sync_t *sync;
     cadb_task_progress_fn progress;
     void *progress_context;
+    cadb_task_update_fn update;
 } cadb_task_config_t;
 
 /**
  * APK installation request.
  * - Request strings are borrowed for the duration of the synchronous call.
  * - package_name is optional (may be NULL).
- * - On install success or failure, remote_temp_path is removed best effort.
+ * - After a successful push, remote_temp_path is removed best effort whether
+ *   installation succeeds or fails. Cleanup errors are reported separately
+ *   in cadb_task_info_t.cleanup_result; if installation succeeded but cleanup
+ *   failed, the task result is the cleanup error and the stage is CLEANUP.
  * - install_output_length reports bytes copied (excluding NUL); when capacity
  *   is nonzero the output is NUL-terminated. install_output_truncated is set
  *   when remote output exceeds either the internal capture buffer or caller

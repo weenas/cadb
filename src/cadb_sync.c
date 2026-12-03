@@ -60,22 +60,33 @@ void cadb_sync_destroy(cadb_sync_t *sync)
 cadb_err_t cadb_sync_remove_remote(cadb_sync_t *sync, const char *remote_path,
                                    const cadb_cancel_t *cancel)
 {
-    char service[1200];
+    char command[1200];
+    cadb_shell_v2_result_t result = {0};
+    cadb_err_t err;
 
     if (sync == NULL || !cadb_is_safe_remote_path(remote_path)) {
         return CADB_ERR_INVALID_ARGUMENT;
     }
-    if (snprintf(service, sizeof(service), "shell:rm -f -- %s", remote_path) >=
-        (int)sizeof(service)) {
+    if (snprintf(command, sizeof(command), "rm -f -- %s", remote_path) >=
+        (int)sizeof(command)) {
         return CADB_ERR_INVALID_ARGUMENT;
     }
-    return cadb_exec(sync->config.adb, service, NULL, 0u, NULL, cancel);
+    err = cadb_exec_shell_v2(sync->config.adb, command, NULL, 0u, NULL, 0u,
+                             &result, cancel);
+    if (err != CADB_OK) {
+        return err;
+    }
+    if (result.exit_code < 0) {
+        return CADB_ERR_PROTOCOL;
+    }
+    return result.exit_code == 0 ? CADB_OK : CADB_ERR_COMMAND_FAILED;
 }
 
-cadb_err_t cadb_sync_push_file_with_progress(
+cadb_err_t cadb_sync_push_file_with_progress_ex(
     cadb_sync_t *sync, const char *local_path, const char *remote_path,
     uint32_t mode, cadb_progress_fn extra_progress,
-    void *extra_progress_context, const cadb_cancel_t *cancel)
+    void *extra_progress_context, const cadb_cancel_t *cancel,
+    cadb_err_t *out_cleanup_result, bool *out_cleanup_attempted)
 {
     FILE *file = NULL;
     uint8_t *buffer = NULL;
@@ -84,6 +95,13 @@ cadb_err_t cadb_sync_push_file_with_progress(
     long file_size;
     size_t path_len;
     cadb_progress_t progress = {0};
+
+    if (out_cleanup_result != NULL) {
+        *out_cleanup_result = CADB_OK;
+    }
+    if (out_cleanup_attempted != NULL) {
+        *out_cleanup_attempted = false;
+    }
 
     if (sync == NULL || local_path == NULL ||
         !cadb_is_safe_remote_path(remote_path)) {
@@ -200,10 +218,27 @@ cleanup:
 
     if (err != CADB_OK && cadb_is_safe_remote_path(remote_path)) {
         cadb_err_t original = err;
-        (void)cadb_sync_remove_remote(sync, remote_path, NULL);
+        cadb_err_t cleanup_err;
+        if (out_cleanup_attempted != NULL) {
+            *out_cleanup_attempted = true;
+        }
+        cleanup_err = cadb_sync_remove_remote(sync, remote_path, NULL);
+        if (out_cleanup_result != NULL) {
+            *out_cleanup_result = cleanup_err;
+        }
         err = original;
     }
     return err;
+}
+
+cadb_err_t cadb_sync_push_file_with_progress(
+    cadb_sync_t *sync, const char *local_path, const char *remote_path,
+    uint32_t mode, cadb_progress_fn extra_progress,
+    void *extra_progress_context, const cadb_cancel_t *cancel)
+{
+    return cadb_sync_push_file_with_progress_ex(
+        sync, local_path, remote_path, mode, extra_progress,
+        extra_progress_context, cancel, NULL, NULL);
 }
 
 cadb_err_t cadb_sync_push_file(cadb_sync_t *sync, const char *local_path,
