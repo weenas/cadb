@@ -27,6 +27,8 @@ typedef enum cadb_cmd {
     CADB_CMD_STLS = 0x534c5453u
 } cadb_cmd_t;
 
+#define CADB_AUTH_TOKEN_SIZE 20u
+
 typedef enum cadb_auth_type {
     CADB_AUTH_TOKEN = 1u,
     CADB_AUTH_SIGNATURE = 2u,
