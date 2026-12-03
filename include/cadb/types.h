@@ -63,7 +63,8 @@ typedef enum cadb_task_stage {
     CADB_TASK_STAGE_NONE = 0,
     CADB_TASK_STAGE_FILE_TRANSFER = 1,
     CADB_TASK_STAGE_INSTALL_COMMAND = 2,
-    CADB_TASK_STAGE_COMPLETE = 3
+    CADB_TASK_STAGE_CLEANUP = 3,
+    CADB_TASK_STAGE_COMPLETE = 4
 } cadb_task_stage_t;
 
 typedef struct cadb_endpoint {
@@ -98,6 +99,8 @@ typedef struct cadb_task_info {
     cadb_task_state_t state;
     cadb_err_t result;
     cadb_task_stage_t stage;
+    /* Cleanup failure is reported separately from the primary task result. */
+    cadb_err_t cleanup_result;
 } cadb_task_info_t;
 
 /**

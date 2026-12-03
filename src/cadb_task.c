@@ -26,7 +26,27 @@ static void finish_task_with_id(cadb_task_info_t *out_task,
                 : ((err == CADB_ERR_CANCELLED) ? CADB_TASK_CANCELLED
                                                : CADB_TASK_FAILED);
         out_task->stage = stage;
+        out_task->cleanup_result = CADB_OK;
     }
+}
+
+static void report_task_update(cadb_task_runner_t *runner, uint64_t task_id,
+                               cadb_task_stage_t stage,
+                               cadb_task_state_t state, cadb_err_t result,
+                               cadb_err_t cleanup_result)
+{
+    cadb_task_info_t update;
+
+    if (runner == NULL || runner->config.update == NULL) {
+        return;
+    }
+    update.task_id = task_id;
+    update.kind = CADB_TASK_INSTALL_APK;
+    update.state = state;
+    update.result = result;
+    update.stage = stage;
+    update.cleanup_result = cleanup_result;
+    runner->config.update(runner->config.progress_context, &update);
 }
 
 static void finish_task(cadb_task_runner_t *runner, cadb_task_info_t *out_task,
@@ -322,7 +342,10 @@ cadb_err_t cadb_task_install_apk(cadb_task_runner_t *runner,
                                  cadb_task_info_t *out_task)
 {
     cadb_err_t err;
+    cadb_err_t cleanup_err = CADB_OK;
     cadb_task_stage_t stage = CADB_TASK_STAGE_NONE;
+    cadb_task_stage_t primary_stage = CADB_TASK_STAGE_NONE;
+    bool cleanup_attempted = false;
     char command[1400];
     uint8_t response[2048];
     size_t length = 0;
@@ -350,16 +373,24 @@ cadb_err_t cadb_task_install_apk(cadb_task_runner_t *runner,
     }
 
     stage = CADB_TASK_STAGE_FILE_TRANSFER;
-    err = cadb_sync_push_file_with_progress(
+    report_task_update(runner, task_id, stage, CADB_TASK_RUNNING, CADB_OK,
+                       CADB_OK);
+    err = cadb_sync_push_file_with_progress_ex(
         runner->config.sync, request->local_apk_path,
         request->remote_temp_path, 0644u,
         runner->config.progress != NULL ? forward_task_progress : NULL,
-        &progress_context, cancel);
+        &progress_context, cancel, &cleanup_err, &cleanup_attempted);
     if (err != CADB_OK) {
+        if (cleanup_attempted) {
+            report_task_update(runner, task_id, CADB_TASK_STAGE_CLEANUP,
+                               CADB_TASK_RUNNING, err, cleanup_err);
+        }
         goto done;
     }
 
     stage = CADB_TASK_STAGE_INSTALL_COMMAND;
+    report_task_update(runner, task_id, stage, CADB_TASK_RUNNING, CADB_OK,
+                       CADB_OK);
     if (snprintf(command, sizeof(command), "pm install -r -- %s",
                  request->remote_temp_path) >= (int)sizeof(command)) {
         err = CADB_ERR_INVALID_ARGUMENT;
@@ -398,9 +429,34 @@ cadb_err_t cadb_task_install_apk(cadb_task_runner_t *runner,
     }
 
 cleanup:
-    (void)cadb_sync_remove_remote(runner->config.sync,
-                                  request->remote_temp_path, NULL);
+    primary_stage = stage;
+    stage = CADB_TASK_STAGE_CLEANUP;
+    report_task_update(runner, task_id, stage, CADB_TASK_RUNNING, CADB_OK,
+                       CADB_OK);
+    cleanup_err = cadb_sync_remove_remote(runner->config.sync,
+                                          request->remote_temp_path, NULL);
+    if (err == CADB_OK && cleanup_err != CADB_OK) {
+        err = cleanup_err;
+        stage = CADB_TASK_STAGE_CLEANUP;
+    } else {
+        stage = primary_stage;
+    }
+    if (err == CADB_OK) {
+        stage = CADB_TASK_STAGE_COMPLETE;
+    }
 done:
     finish_task_with_id(out_task, CADB_TASK_INSTALL_APK, stage, err, task_id);
+    if (out_task != NULL) {
+        out_task->cleanup_result = cleanup_err;
+        report_task_update(runner, task_id, out_task->stage, out_task->state,
+                           out_task->result, out_task->cleanup_result);
+    } else {
+        cadb_task_state_t state =
+            err == CADB_OK
+                ? CADB_TASK_SUCCEEDED
+                : ((err == CADB_ERR_CANCELLED) ? CADB_TASK_CANCELLED
+                                               : CADB_TASK_FAILED);
+        report_task_update(runner, task_id, stage, state, err, cleanup_err);
+    }
     return err;
 }

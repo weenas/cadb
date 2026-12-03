@@ -40,6 +40,8 @@ CADB_API cadb_err_t cadb_sync_push_file(cadb_sync_t *sync,
                                         const char *local_path,
                                         const char *remote_path, uint32_t mode,
                                         const cadb_cancel_t *cancel);
+/* Uses shell v2 to observe the remote exit code; nonzero exits return
+ * CADB_ERR_COMMAND_FAILED. */
 CADB_API cadb_err_t cadb_sync_remove_remote(cadb_sync_t *sync,
                                             const char *remote_path,
                                             const cadb_cancel_t *cancel);
