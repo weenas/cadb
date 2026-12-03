@@ -601,12 +601,20 @@ typedef struct cadb_shell_v2_parser {
     uint8_t exit_buf[4];
 } cadb_shell_v2_parser_t;
 
+static uint64_t add_saturating_u64(uint64_t value, size_t increment)
+{
+    uint64_t amount = (uint64_t)increment;
+    return value > UINT64_MAX - amount ? UINT64_MAX : value + amount;
+}
+
 static cadb_err_t shell_v2_feed(cadb_shell_v2_parser_t *parser,
                                 const uint8_t *data, size_t length,
                                 uint8_t *stdout_buf, size_t stdout_capacity,
                                 size_t *stdout_used, uint8_t *stderr_buf,
                                 size_t stderr_capacity, size_t *stderr_used,
-                                int *exit_code, bool *exit_seen)
+                                int *exit_code, bool *exit_seen,
+                                uint64_t *stdout_total,
+                                uint64_t *stderr_total)
 {
     size_t off = 0;
 
@@ -644,6 +652,7 @@ static cadb_err_t shell_v2_feed(cadb_shell_v2_parser_t *parser,
             take = (size_t)(parser->payload_len - parser->payload_done);
         }
         if (parser->id == CADB_SHELL_V2_STDOUT) {
+            *stdout_total = add_saturating_u64(*stdout_total, take);
             if (stdout_buf != NULL && *stdout_used < stdout_capacity) {
                 room = stdout_capacity - *stdout_used;
                 copy = take < room ? take : room;
@@ -651,6 +660,7 @@ static cadb_err_t shell_v2_feed(cadb_shell_v2_parser_t *parser,
                 *stdout_used += copy;
             }
         } else if (parser->id == CADB_SHELL_V2_STDERR) {
+            *stderr_total = add_saturating_u64(*stderr_total, take);
             if (stderr_buf != NULL && *stderr_used < stderr_capacity) {
                 room = stderr_capacity - *stderr_used;
                 copy = take < room ? take : room;
@@ -690,6 +700,8 @@ cadb_err_t cadb_exec_shell_v2(cadb_t *adb, const char *command,
     bool exit_seen = false;
     size_t stdout_used = 0;
     size_t stderr_used = 0;
+    uint64_t stdout_total = 0u;
+    uint64_t stderr_total = 0u;
 
     if (adb == NULL || command == NULL ||
         (stdout_buf == NULL && stdout_capacity > 0u) ||
@@ -700,6 +712,10 @@ cadb_err_t cadb_exec_shell_v2(cadb_t *adb, const char *command,
         out_result->exit_code = -1;
         out_result->stdout_length = 0;
         out_result->stderr_length = 0;
+        out_result->stdout_total_bytes = 0u;
+        out_result->stderr_total_bytes = 0u;
+        out_result->stdout_truncated = false;
+        out_result->stderr_truncated = false;
     }
 
     service_len = strlen("shell,v2:") + strlen(command) + 1u;
@@ -729,7 +745,8 @@ cadb_err_t cadb_exec_shell_v2(cadb_t *adb, const char *command,
         }
         err = shell_v2_feed(&parser, scratch, got, stdout_buf, stdout_capacity,
                             &stdout_used, stderr_buf, stderr_capacity,
-                            &stderr_used, &exit_code, &exit_seen);
+                            &stderr_used, &exit_code, &exit_seen,
+                            &stdout_total, &stderr_total);
         if (err != CADB_OK) {
             break;
         }
@@ -748,6 +765,12 @@ cadb_err_t cadb_exec_shell_v2(cadb_t *adb, const char *command,
         out_result->exit_code = exit_code;
         out_result->stdout_length = stdout_used;
         out_result->stderr_length = stderr_used;
+        out_result->stdout_total_bytes = stdout_total;
+        out_result->stderr_total_bytes = stderr_total;
+        out_result->stdout_truncated =
+            stdout_total > (uint64_t)stdout_used;
+        out_result->stderr_truncated =
+            stderr_total > (uint64_t)stderr_used;
     }
     return err;
 }

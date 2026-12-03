@@ -72,9 +72,10 @@ cadb_err_t cadb_sync_remove_remote(cadb_sync_t *sync, const char *remote_path,
     return cadb_exec(sync->config.adb, service, NULL, 0u, NULL, cancel);
 }
 
-cadb_err_t cadb_sync_push_file(cadb_sync_t *sync, const char *local_path,
-                               const char *remote_path, uint32_t mode,
-                               const cadb_cancel_t *cancel)
+cadb_err_t cadb_sync_push_file_with_progress(
+    cadb_sync_t *sync, const char *local_path, const char *remote_path,
+    uint32_t mode, cadb_progress_fn extra_progress,
+    void *extra_progress_context, const cadb_cancel_t *cancel)
 {
     FILE *file = NULL;
     uint8_t *buffer = NULL;
@@ -158,6 +159,9 @@ cadb_err_t cadb_sync_push_file(cadb_sync_t *sync, const char *local_path,
                 err = sync->config.progress(sync->config.progress_context,
                                             &progress);
             }
+            if (err == CADB_OK && extra_progress != NULL) {
+                err = extra_progress(extra_progress_context, &progress);
+            }
         } else {
             if (ferror(file) != 0) {
                 err = CADB_ERR_IO;
@@ -200,4 +204,12 @@ cleanup:
         err = original;
     }
     return err;
+}
+
+cadb_err_t cadb_sync_push_file(cadb_sync_t *sync, const char *local_path,
+                               const char *remote_path, uint32_t mode,
+                               const cadb_cancel_t *cancel)
+{
+    return cadb_sync_push_file_with_progress(sync, local_path, remote_path,
+                                             mode, NULL, NULL, cancel);
 }

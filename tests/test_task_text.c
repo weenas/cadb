@@ -177,6 +177,7 @@ int main(void)
     cadb_device_info_t device_info = {0};
     char install_output[32] = "stale error";
     size_t install_output_length = 99u;
+    bool install_output_truncated = true;
 
     assert(cadb_net_create(&net_config, &net) == CADB_OK);
     assert(cadb_net_connect(net, &endpoint, 100u, NULL,
@@ -214,9 +215,11 @@ int main(void)
     install_request.install_output = install_output;
     install_request.install_output_capacity = sizeof(install_output);
     install_request.install_output_length = &install_output_length;
+    install_request.install_output_truncated = &install_output_truncated;
     assert(cadb_task_install_apk(runner, &install_request, NULL, &task) ==
            CADB_ERR_INVALID_ARGUMENT);
     assert(install_output[0] == '\0' && install_output_length == 0u);
+    assert(!install_output_truncated);
 
     cadb_task_runner_destroy(runner);
     cadb_sync_destroy(sync);

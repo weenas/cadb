@@ -198,6 +198,8 @@ int main(void)
         assert(result.exit_code == 0);
         assert(result.stdout_length == 6u && memcmp(out, "hello\n", 6u) == 0);
         assert(result.stderr_length == 5u && memcmp(err, "warn\n", 5u) == 0);
+        assert(result.stdout_total_bytes == 6u && !result.stdout_truncated);
+        assert(result.stderr_total_bytes == 5u && !result.stderr_truncated);
         teardown_session(net, adb, sock);
     }
 
@@ -344,6 +346,8 @@ int main(void)
                                   &result, NULL) == CADB_OK);
         assert(result.exit_code == 0);
         assert(result.stdout_length == sizeof(small));
+        assert(result.stdout_total_bytes == sizeof(big));
+        assert(result.stdout_truncated);
         assert(memcmp(small, big, sizeof(small)) == 0);
         teardown_session(net, adb, sock);
     }
