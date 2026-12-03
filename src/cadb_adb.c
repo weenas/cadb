@@ -256,7 +256,7 @@ cadb_err_t cadb_connect(cadb_t *adb, const cadb_cancel_t *cancel)
         }
 
         if (packet.command != CADB_CMD_AUTH || packet.arg0 != CADB_AUTH_TOKEN ||
-            packet.payload_length == 0u) {
+            packet.arg1 != 0u || packet.payload_length != CADB_AUTH_TOKEN_SIZE) {
             err = CADB_ERR_PROTOCOL;
             break;
         }
