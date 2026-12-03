@@ -18,3 +18,7 @@ cadb_add_test(cadb_test_adb_tls test_adb_tls.c)
 cadb_add_test(cadb_test_sync_boundaries test_sync_boundaries.c)
 cadb_add_test(cadb_test_adb_auth test_adb_auth.c)
 cadb_add_test(cadb_test_shell_v2 test_shell_v2.c)
+
+if(CADB_WITH_POSIX_NET)
+    cadb_add_test(cadb_test_net_posix test_net_posix.c)
+endif()

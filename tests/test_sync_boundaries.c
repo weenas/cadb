@@ -232,6 +232,17 @@ static void check_file_size(size_t size, size_t expected_chunks)
     sync_config.adb = adb;
     sync_config.chunk_size = CADB_SYNC_MAX_CHUNK_SIZE;
     assert(cadb_sync_create(&sync_config, &sync) == CADB_OK);
+    assert(cadb_sync_push_file(sync, path, "/data/local/tmp/../bad.apk",
+                               0644u, NULL) == CADB_ERR_INVALID_ARGUMENT);
+    assert(cadb_sync_push_file(sync, path, "/data/local/tmp/a,b.apk", 0644u,
+                               NULL) == CADB_ERR_INVALID_ARGUMENT);
+    assert(cadb_sync_push_file(sync, path, "/data/local/tmp/./bad.apk",
+                               0644u, NULL) == CADB_ERR_INVALID_ARGUMENT);
+    assert(cadb_sync_push_file(sync, path, "/", 0644u, NULL) ==
+           CADB_ERR_INVALID_ARGUMENT);
+    assert(cadb_sync_push_file(sync, path, "relative.apk", 0644u, NULL) ==
+           CADB_ERR_INVALID_ARGUMENT);
+    assert(peer.data_chunks == 0u);
     assert(cadb_sync_push_file(sync, path, "/data/local/tmp/test.apk", 0644u,
                                NULL) == CADB_OK);
     assert(peer.data_chunks == expected_chunks);

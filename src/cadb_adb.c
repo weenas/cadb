@@ -17,6 +17,7 @@ struct cadb_session {
     uint32_t closed_local[CADB_CLOSED_STREAM_CACHE];
     uint32_t closed_remote[CADB_CLOSED_STREAM_CACHE];
     size_t closed_next;
+    bool stream_open;
     char peer_banner[1024];
     bool connected;
 };
@@ -327,6 +328,9 @@ cadb_err_t cadb_open_stream(cadb_t *adb, const char *service,
         return CADB_ERR_INVALID_ARGUMENT;
     }
     *out_stream = NULL;
+    if (adb->stream_open) {
+        return CADB_ERR_BUSY;
+    }
 
     service_len = strlen(service) + 1u;
     if (service_len > adb->max_payload) {
@@ -373,6 +377,7 @@ cadb_err_t cadb_open_stream(cadb_t *adb, const char *service,
     }
 
     stream->remote_id = packet.arg0;
+    adb->stream_open = true;
     *out_stream = stream;
     return CADB_OK;
 }
@@ -528,6 +533,7 @@ void cadb_stream_close(cadb_stream_t *stream)
                                stream->remote_id);
         stream->closed = true;
     }
+    stream->adb->stream_open = false;
     free(stream->read_buf);
     free(stream);
 }
