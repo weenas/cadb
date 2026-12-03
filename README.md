@@ -1,26 +1,41 @@
 # cadb
 
-Lightweight C11 client library for talking directly to `adbd` over TCP.
+## Embed ADB directly into your app.
 
-`cadb` is designed for embedding into mobile apps, TV/set-top utilities, CLI tools, and cross-platform C/FFI projects without pulling in a full host-side `adb` server or heavy C++ dependencies.
+A lightweight, dependency-free C11 library that connects directly to Android devices over ADB TCP — without bundling the `adb` executable or running a host ADB Server.
 
-## Features
+**Pure C11 · Small native core · C ABI for many languages · Caller-managed keys and TLS · Cancellable device tasks**
 
-- **Pure C11, zero external dependencies**: The core library (`libcadb`) depends only on the C11 standard library (plus POSIX sockets when `CADB_WITH_POSIX_NET=ON`).
-- **Clean C ABI & FFI-friendly API**: Public headers live under `include/cadb/` with strict `cadb_` / `CADB_` symbol prefixing, opaque handles, fixed-width types, no `exit()`/`abort()`, and no hardcoded `stdout`/`stderr` logging.
-- **Direct TCP ADB protocol**:
-  - 24-byte little-endian ADB packet header encode/decode/validation.
-  - `CNXN` handshake with `max_payload` and peer banner negotiation.
-  - Callback-based `AUTH` (`TOKEN` / `SIGNATURE` / `RSAPUBLICKEY`) — private keys and RSA crypto stay outside the library.
-  - Optional `STLS` upgrade hook via `cadb_net_ops_t.start_tls`.
-  - Serialized ADB streams (`OPEN` / `OKAY` / `WRTE` / `CLSE`), arbitrary-sized `cadb_stream_read()`, and one-shot `cadb_exec()`. A session permits one active stream; callers must serialize access.
-  - Shell v2 (`shell,v2:`) via `cadb_exec_shell_v2()`: separate stdout/stderr capture and the remote exit code. Task helpers (`install` / `query` / `key` / `text` / `exec`) use it and report a nonzero exit as `CADB_ERR_COMMAND_FAILED` (install maps it to `CADB_ERR_INSTALL`).
-- **Timeout & thread-safe cancellation**: Built-in POSIX TCP backend (`poll` + non-blocking `connect`/I/O) with per-operation deadlines and thread-safe `cadb_cancel_t` tokens. Its host input must be a numeric IPv4/IPv6 address so DNS cannot outlive the deadline; custom transports can provide bounded hostname resolution.
-- **Pluggable transport**: Inject custom `cadb_net_ops_t` for TLS wrappers, platform socket stacks (iOS Network.framework / Android Java sockets / Winsock), or deterministic unit-test mocks. Custom callbacks must honor per-call timeouts and cancellation, permit partial I/O with accurate byte counts, and serialize access to each handle; cadb rejects zero-progress and out-of-range counts.
-- **SYNC & high-level helpers**:
-  - `cadb_sync`: Chunked file push (`<= 65536` bytes per `DATA` packet) with progress callback, cancellation, and best-effort remote cleanup on failure.
-  - `cadb_task`: Synchronous helpers for APK install (`SYNC` push + `pm install -r`), device info query (`getprop`), key events, text input, and shell command execution. APK progress callbacks include the task ID; install output reports stored bytes and whether output was truncated.
-  - `cadb_discovery`: Lightweight IPv4 subnet TCP port probing (`CADB_DEFAULT_PORT` = `5555`).
+The native library itself needs no virtual machine, garbage collector, interpreter, or C++ runtime. In a representative macOS arm64 Release build, the static archive was **34 KB** and the shared library **53 KB**; actual size varies by platform, toolchain, and build options.
+
+```mermaid
+flowchart LR
+    App["Your app<br/>C · Swift · Kotlin/JNI · Flutter · React Native · Rust · Python · C++"]
+    Core["cadb<br/>native C11 library"]
+    Transport["POSIX TCP<br/>or custom transport / TLS"]
+    Device["Android / TV<br/>adbd"]
+    App -->|"C ABI / FFI / bridge"| Core
+    Core --> Transport --> Device
+```
+
+### Why embed cadb?
+
+- **No host ADB stack to ship or supervise** — link the C library into your app and connect directly to the device's ADB TCP endpoint.
+- **Keep security in your app** — ADB signing is provided through callbacks; TLS can use a platform transport. Private keys and trust policy stay with the host application.
+- **Build complete device workflows** — Shell v2, progress-reporting SYNC push, APK install, device queries, key events, and text input are available through one C ABI.
+- **Own timeouts and cancellation** — network operations accept timeouts and a thread-safe cancellation token; transports are injectable for platform integration and tests.
+
+Use cadb from **C/C++, Swift/Objective-C, Android JNI, Flutter/Dart FFI, React Native native modules, Rust, or Python**. The language examples include the required bridge/FFI layer; they are integration starting points, not zero-setup bindings.
+
+[Browse language samples](examples/languages/README.md) · [Quickstart](#quickstart-samples) · [Build and test](#building--testing)
+
+## Core capabilities
+
+- **Direct ADB/TCP client**: 24-byte packet framing, CNXN negotiation, callback-based AUTH, optional STLS upgrade, and serialized streams.
+- **Application-ready shell**: Shell v2 captures stdout/stderr separately and returns the device command's exit status.
+- **File and APK workflows**: SYNC pushes files in chunks up to 65536 bytes, reports progress, supports cancellation, and best-effort cleans up failed remote transfers; task helpers add APK installation and device operations.
+- **Portable C API**: Opaque handles and a C ABI designed for C++, Swift/Objective-C, JNI, and FFI callers.
+- **Pluggable networking**: Built-in POSIX TCP or a caller-provided transport for platform sockets, TLS, and deterministic tests.
 
 ## What `cadb` Does NOT Do
 
@@ -56,7 +71,18 @@ cadb/
 ├── src/                        # Internal implementation (never installed)
 ├── examples/
 │   ├── minimal_connect.c       # Zero-dependency quickstart sample
-│   └── adb_cli.c               # Optional OpenSSL sample for ~/.android/adbkey
+│   ├── adb_cli.c               # Optional OpenSSL sample for ~/.android/adbkey
+│   └── languages/              # C ABI facade and language bridge examples
+│       ├── README.md            # Build notes and language index
+│       ├── cadb_sample.c/.h     # Example-only C ABI facade
+│       ├── android/             # JNI / Java
+│       ├── cpp/                 # C++
+│       ├── flutter/             # Dart FFI
+│       ├── objc/                # Objective-C
+│       ├── python/              # ctypes
+│       ├── react-native/        # JavaScript native-module call
+│       ├── rust/                # Rust FFI
+│       └── swift/               # Swift bridging header call
 └── tests/                      # CTest unit & protocol mock test suite
 ```
 
