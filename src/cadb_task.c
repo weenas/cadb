@@ -11,12 +11,13 @@ struct cadb_task_runner {
     uint64_t next_id;
 };
 
-static void finish_task(cadb_task_runner_t *runner, cadb_task_info_t *out_task,
-                        cadb_task_kind_t kind, cadb_task_stage_t stage,
-                        cadb_err_t err)
+static void finish_task_with_id(cadb_task_info_t *out_task,
+                                cadb_task_kind_t kind,
+                                cadb_task_stage_t stage, cadb_err_t err,
+                                uint64_t task_id)
 {
     if (out_task != NULL) {
-        out_task->task_id = runner != NULL ? runner->next_id++ : 0u;
+        out_task->task_id = task_id;
         out_task->kind = kind;
         out_task->result = err;
         out_task->state =
@@ -28,25 +29,56 @@ static void finish_task(cadb_task_runner_t *runner, cadb_task_info_t *out_task,
     }
 }
 
+static void finish_task(cadb_task_runner_t *runner, cadb_task_info_t *out_task,
+                        cadb_task_kind_t kind, cadb_task_stage_t stage,
+                        cadb_err_t err)
+{
+    uint64_t task_id = runner != NULL ? runner->next_id++ : 0u;
+    finish_task_with_id(out_task, kind, stage, err, task_id);
+}
+
+typedef struct task_progress_context {
+    cadb_task_runner_t *runner;
+    uint64_t task_id;
+} task_progress_context_t;
+
+static cadb_err_t forward_task_progress(void *context,
+                                        const cadb_progress_t *progress)
+{
+    task_progress_context_t *task_context = context;
+
+    if (task_context == NULL || task_context->runner == NULL ||
+        task_context->runner->config.progress == NULL) {
+        return CADB_OK;
+    }
+    return task_context->runner->config.progress(
+        task_context->runner->config.progress_context, task_context->task_id,
+        progress);
+}
+
 static cadb_err_t run_shell(cadb_task_runner_t *runner, const char *command,
                             uint8_t *output, size_t capacity,
-                            size_t *out_length, const cadb_cancel_t *cancel)
+                            size_t *out_length,
+                            cadb_shell_v2_result_t *out_result,
+                            const cadb_cancel_t *cancel)
 {
     cadb_shell_v2_result_t result = {0};
+    cadb_shell_v2_result_t *result_out =
+        out_result != NULL ? out_result : &result;
     cadb_err_t err;
 
     err = cadb_exec_shell_v2(runner->config.adb, command, output, capacity,
-                             NULL, 0u, &result, cancel);
+                             NULL, 0u, result_out, cancel);
     if (err != CADB_OK) {
         return err;
     }
     if (out_length != NULL) {
-        *out_length = result.stdout_length;
+        *out_length = result_out->stdout_length;
     }
-    if (result.exit_code < 0) {
+    if (result_out->exit_code < 0) {
         return CADB_ERR_PROTOCOL;
     }
-    if (result.exit_code != 0) {
+    if (result_out->exit_code != 0) {
         return CADB_ERR_COMMAND_FAILED;
     }
     return CADB_OK;
@@ -128,7 +160,7 @@ cadb_err_t cadb_task_exec_command(cadb_task_runner_t *runner,
         strchr(command, '\n') != NULL || strchr(command, '\r') != NULL) {
         err = CADB_ERR_INVALID_ARGUMENT;
     } else {
-        err = run_shell(runner, command, NULL, 0u, NULL, cancel);
+        err = run_shell(runner, command, NULL, 0u, NULL, NULL, cancel);
     }
 
     finish_task(runner, out_task, CADB_TASK_EXEC_COMMAND, CADB_TASK_STAGE_NONE,
@@ -148,7 +180,7 @@ cadb_err_t cadb_task_send_key(cadb_task_runner_t *runner, uint32_t key_code,
     } else {
         (void)snprintf(command, sizeof(command), "input keyevent %u",
                        (unsigned int)key_code);
-        err = run_shell(runner, command, NULL, 0u, NULL, cancel);
+        err = run_shell(runner, command, NULL, 0u, NULL, NULL, cancel);
     }
 
     finish_task(runner, out_task, CADB_TASK_SEND_KEY, CADB_TASK_STAGE_NONE,
@@ -205,7 +237,7 @@ cadb_err_t cadb_task_send_text(cadb_task_runner_t *runner,
         }
         command[used++] = '\'';
         command[used] = '\0';
-        err = run_shell(runner, command, NULL, 0u, NULL, cancel);
+        err = run_shell(runner, command, NULL, 0u, NULL, NULL, cancel);
     }
 
 done:
@@ -239,7 +271,7 @@ cadb_err_t cadb_task_query_device(cadb_task_runner_t *runner,
         "getprop ro.product.cpu.abi;"
         "getprop ro.serialno;"
         "getprop ro.product.device",
-        response, sizeof(response) - 1u, &length, cancel);
+        response, sizeof(response) - 1u, &length, NULL, cancel);
     if (err != CADB_OK) {
         return err;
     }
@@ -294,9 +326,15 @@ cadb_err_t cadb_task_install_apk(cadb_task_runner_t *runner,
     char command[1400];
     uint8_t response[2048];
     size_t length = 0;
+    uint64_t task_id = runner != NULL ? runner->next_id++ : 0u;
+    task_progress_context_t progress_context = {runner, task_id};
+    cadb_shell_v2_result_t shell_result = {0};
 
     if (request != NULL && request->install_output_length != NULL) {
         *request->install_output_length = 0;
+    }
+    if (request != NULL && request->install_output_truncated != NULL) {
+        *request->install_output_truncated = false;
     }
     if (request != NULL && request->install_output != NULL &&
         request->install_output_capacity > 0u) {
@@ -304,14 +342,19 @@ cadb_err_t cadb_task_install_apk(cadb_task_runner_t *runner,
     }
 
     if (runner == NULL || request == NULL || request->local_apk_path == NULL ||
+        (request->install_output == NULL &&
+         request->install_output_capacity > 0u) ||
         !cadb_is_safe_remote_path(request->remote_temp_path)) {
         err = CADB_ERR_INVALID_ARGUMENT;
         goto done;
     }
 
     stage = CADB_TASK_STAGE_FILE_TRANSFER;
-    err = cadb_sync_push_file(runner->config.sync, request->local_apk_path,
-                              request->remote_temp_path, 0644u, cancel);
+    err = cadb_sync_push_file_with_progress(
+        runner->config.sync, request->local_apk_path,
+        request->remote_temp_path, 0644u,
+        runner->config.progress != NULL ? forward_task_progress : NULL,
+        &progress_context, cancel);
     if (err != CADB_OK) {
         goto done;
     }
@@ -324,7 +367,7 @@ cadb_err_t cadb_task_install_apk(cadb_task_runner_t *runner,
     }
 
     err = run_shell(runner, command, response, sizeof(response), &length,
-                    cancel);
+                    &shell_result, cancel);
     if (err == CADB_ERR_COMMAND_FAILED) {
         err = CADB_ERR_INSTALL;
     }
@@ -341,6 +384,13 @@ cadb_err_t cadb_task_install_apk(cadb_task_runner_t *runner,
         if (request->install_output_length != NULL) {
             *request->install_output_length = copied;
         }
+        if (request->install_output_truncated != NULL) {
+            *request->install_output_truncated = shell_result.stdout_truncated ||
+                                                 copied < length;
+        }
+    } else if (request->install_output_truncated != NULL) {
+        *request->install_output_truncated =
+            shell_result.stdout_total_bytes > 0u;
     }
 
     if (err == CADB_OK) {
@@ -351,6 +401,6 @@ cleanup:
     (void)cadb_sync_remove_remote(runner->config.sync,
                                   request->remote_temp_path, NULL);
 done:
-    finish_task(runner, out_task, CADB_TASK_INSTALL_APK, stage, err);
+    finish_task_with_id(out_task, CADB_TASK_INSTALL_APK, stage, err, task_id);
     return err;
 }

@@ -19,7 +19,7 @@ Lightweight C11 client library for talking directly to `adbd` over TCP.
 - **Pluggable transport**: Inject custom `cadb_net_ops_t` for TLS wrappers, platform socket stacks (iOS Network.framework / Android Java sockets / Winsock), or deterministic unit-test mocks. Custom callbacks must honor per-call timeouts and cancellation, permit partial I/O with accurate byte counts, and serialize access to each handle; cadb rejects zero-progress and out-of-range counts.
 - **SYNC & high-level helpers**:
   - `cadb_sync`: Chunked file push (`<= 65536` bytes per `DATA` packet) with progress callback, cancellation, and best-effort remote cleanup on failure.
-  - `cadb_task`: Synchronous helpers for APK install (`SYNC` push + `pm install -r`), device info query (`getprop`), key events, text input, and shell command execution.
+  - `cadb_task`: Synchronous helpers for APK install (`SYNC` push + `pm install -r`), device info query (`getprop`), key events, text input, and shell command execution. APK progress callbacks include the task ID; install output reports stored bytes and whether output was truncated.
   - `cadb_discovery`: Lightweight IPv4 subnet TCP port probing (`CADB_DEFAULT_PORT` = `5555`).
 
 ## What `cadb` Does NOT Do

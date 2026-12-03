@@ -51,11 +51,18 @@ typedef enum cadb_auth_type {
  *   closed the stream without sending an exit record.
  * - stdout_length / stderr_length report the bytes stored in the caller
  *   buffers (up to their capacities; excess output is drained and discarded).
+ * - stdout_total_bytes / stderr_total_bytes report total bytes received,
+ *   including discarded bytes. The truncated flags indicate totals larger
+ *   than the corresponding stored lengths.
  */
 typedef struct cadb_shell_v2_result {
     int exit_code;
     size_t stdout_length;
     size_t stderr_length;
+    uint64_t stdout_total_bytes;
+    uint64_t stderr_total_bytes;
+    bool stdout_truncated;
+    bool stderr_truncated;
 } cadb_shell_v2_result_t;
 
 /**

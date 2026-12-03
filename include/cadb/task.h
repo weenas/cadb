@@ -9,6 +9,7 @@ extern "C" {
 #endif
 
 typedef struct cadb_task_runner cadb_task_runner_t;
+/* Called synchronously during APK transfer. Returning non-CADB_OK cancels it. */
 typedef cadb_err_t (*cadb_task_progress_fn)(void *context, uint64_t task_id,
                                             const cadb_progress_t *progress);
 
@@ -16,6 +17,8 @@ typedef cadb_err_t (*cadb_task_progress_fn)(void *context, uint64_t task_id,
  * Task runner configuration.
  * - adb, sync, and progress_context are borrowed and must outlive runner.
  * - Task operations execute synchronously and poll cancel during blocking steps.
+ * - progress receives APK transfer updates associated with the install task ID.
+ *   Callback errors abort transfer and are returned to the caller.
  */
 typedef struct cadb_task_config {
     cadb_t *adb;
@@ -29,6 +32,10 @@ typedef struct cadb_task_config {
  * - Request strings are borrowed for the duration of the synchronous call.
  * - package_name is optional (may be NULL).
  * - On install success or failure, remote_temp_path is removed best effort.
+ * - install_output_length reports bytes copied (excluding NUL); when capacity
+ *   is nonzero the output is NUL-terminated. install_output_truncated is set
+ *   when remote output exceeds either the internal capture buffer or caller
+ *   buffer.
  */
 typedef struct cadb_install_apk_request {
     const char *local_apk_path;
@@ -37,6 +44,7 @@ typedef struct cadb_install_apk_request {
     char *install_output;
     size_t install_output_capacity;
     size_t *install_output_length;
+    bool *install_output_truncated;
 } cadb_install_apk_request_t;
 
 CADB_API cadb_err_t cadb_task_runner_create(const cadb_task_config_t *config,
