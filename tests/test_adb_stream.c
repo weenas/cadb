@@ -146,6 +146,12 @@ static void test_stale_close_small_read_and_exec(void)
     assert(strstr(cadb_get_peer_banner(adb), "TestTV") != NULL);
 
     assert(cadb_open_stream(adb, "sync:", NULL, &stream) == CADB_OK);
+    {
+        cadb_stream_t *second_stream = NULL;
+        assert(cadb_open_stream(adb, "shell:busy", NULL, &second_stream) ==
+               CADB_ERR_BUSY);
+        assert(second_stream == NULL);
+    }
     cadb_stream_close(stream);
 
     /* Peer's delayed CLSE arrives after next OPEN was sent. */

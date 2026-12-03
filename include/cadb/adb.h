@@ -138,7 +138,9 @@ CADB_API const char *cadb_get_peer_banner(const cadb_t *adb);
  * session: the session has no demultiplexer, so packets for a second stream
  * fail reads on the first, and a session must not be used concurrently from
  * multiple threads (share only the cancellation token across threads).
+ * Close every stream before destroying its session.
  */
+/* A second open_stream before closing the first returns CADB_ERR_BUSY. */
 CADB_API cadb_err_t cadb_open_stream(cadb_t *adb, const char *service,
                                      const cadb_cancel_t *cancel,
                                      cadb_stream_t **out_stream);

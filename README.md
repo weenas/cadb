@@ -13,9 +13,9 @@ Lightweight C11 client library for talking directly to `adbd` over TCP.
   - `CNXN` handshake with `max_payload` and peer banner negotiation.
   - Callback-based `AUTH` (`TOKEN` / `SIGNATURE` / `RSAPUBLICKEY`) — private keys and RSA crypto stay outside the library.
   - Optional `STLS` upgrade hook via `cadb_net_ops_t.start_tls`.
-  - Multiplexed ADB streams (`OPEN` / `OKAY` / `WRTE` / `CLSE`), arbitrary-sized `cadb_stream_read()`, and one-shot `cadb_exec()`.
+  - Serialized ADB streams (`OPEN` / `OKAY` / `WRTE` / `CLSE`), arbitrary-sized `cadb_stream_read()`, and one-shot `cadb_exec()`. A session permits one active stream; callers must serialize access.
   - Shell v2 (`shell,v2:`) via `cadb_exec_shell_v2()`: separate stdout/stderr capture and the remote exit code. Task helpers (`install` / `query` / `key` / `text` / `exec`) use it and report a nonzero exit as `CADB_ERR_COMMAND_FAILED` (install maps it to `CADB_ERR_INSTALL`).
-- **Timeout & thread-safe cancellation**: Built-in POSIX TCP backend (`poll` + non-blocking `connect`/I/O) with per-operation deadlines and thread-safe `cadb_cancel_t` tokens. Note: a session itself is single-threaded — only one stream may be active at a time; share only the cancel token across threads.
+- **Timeout & thread-safe cancellation**: Built-in POSIX TCP backend (`poll` + non-blocking `connect`/I/O) with per-operation deadlines and thread-safe `cadb_cancel_t` tokens. Its host input must be a numeric IPv4/IPv6 address so DNS cannot outlive the deadline; custom transports can provide bounded hostname resolution.
 - **Pluggable transport**: Inject custom `cadb_net_ops_t` for TLS wrappers, platform socket stacks (iOS Network.framework / Android Java sockets / Winsock), or deterministic unit-test mocks.
 - **SYNC & high-level helpers**:
   - `cadb_sync`: Chunked file push (`<= 65536` bytes per `DATA` packet) with progress callback, cancellation, and best-effort remote cleanup on failure.
@@ -28,7 +28,7 @@ To keep the library small, auditable, and MIT-pure, `cadb` intentionally exclude
 
 - **No host-side `adb` server / daemon**: Does not implement the `localhost:5037` smart-socket server, USB device tracking, or `adb start-server` management.
 - **No USB transport**: Only TCP (or caller-supplied `cadb_net_ops_t` stream transports) is supported; no `libusb` / WinUSB / IOKit USB code.
-- **No built-in RSA crypto, key storage, or TLS/SPAKE2**: Private key storage and signing are delegated to `cadb_auth_provider_t` callbacks; TLS/pairing belongs to the caller (e.g., OpenSSL, BoringSSL, mbedTLS, iOS Keychain/SecKey, or Android Keystore).
+- **No built-in RSA crypto, key storage, or TLS/SPAKE2 pairing**: Private key storage and signing are delegated to `cadb_auth_provider_t` callbacks; pairing and identity storage belong to the caller (e.g., iOS Keychain/SecKey or Android Keystore). A custom transport can provide an already-TLS-connected handle for wireless debugging, or implement the optional STLS upgrade hook; that hook is responsible for TLS handshake and peer validation.
 - **No mDNS / Bonjour / NSD**: Service discovery via `_adb-tls-connect._tcp` or `_adb-tls-pairing._tcp` should be handled by platform APIs (`NWBrowser`, `NsdManager`, Avahi, etc.).
 - **No `SYNC` `pull` / `stat` / `list` yet**: Current `cadb_sync` focuses on pushing files (`SEND`/`DATA`/`DONE`) and removing temporary remote files.
 - **No built-in Winsock2 backend yet**: Built-in networking targets POSIX (`macOS`, `Linux`, `Android`, `iOS`); Windows consumers can plug in a `cadb_net_ops_t` implementation.
@@ -101,7 +101,8 @@ include(FetchContent)
 FetchContent_Declare(
     cadb
     GIT_REPOSITORY https://github.com/weenas/cadb.git
-    GIT_TAG        main
+    # Replace with a reviewed immutable release tag or full commit SHA.
+    GIT_TAG        <reviewed-tag-or-commit-sha>
 )
 FetchContent_MakeAvailable(cadb)
 
@@ -122,6 +123,14 @@ Then in your `CMakeLists.txt`:
 find_package(cadb REQUIRED)
 target_link_libraries(your_target PRIVATE cadb::cadb)
 ```
+
+Before 1.0, source and binary compatibility are not guaranteed. Downstream apps
+should pin an immutable release tag or full commit SHA and update deliberately;
+do not track the moving `main` branch.
+
+Remote paths passed to SYNC push/remove and APK install must be absolute, contain
+only ASCII letters, digits, `/`, `_`, `-`, and `.`, and contain no empty, `.` or
+`..` path segments.
 
 ## Quickstart Samples
 

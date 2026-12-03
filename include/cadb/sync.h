@@ -10,6 +10,9 @@ extern "C" {
 
 #define CADB_SYNC_MAX_CHUNK_SIZE 65536u
 
+/* Remote push/remove paths must be absolute, use the safe path character set,
+ * and contain no empty, ".", or ".." segments. */
+
 typedef struct cadb_sync cadb_sync_t;
 typedef cadb_err_t (*cadb_progress_fn)(void *context,
                                        const cadb_progress_t *progress);

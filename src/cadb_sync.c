@@ -84,8 +84,8 @@ cadb_err_t cadb_sync_push_file(cadb_sync_t *sync, const char *local_path,
     size_t path_len;
     cadb_progress_t progress = {0};
 
-    if (sync == NULL || local_path == NULL || remote_path == NULL ||
-        *remote_path == '\0') {
+    if (sync == NULL || local_path == NULL ||
+        !cadb_is_safe_remote_path(remote_path)) {
         return CADB_ERR_INVALID_ARGUMENT;
     }
     path_len = strlen(remote_path);

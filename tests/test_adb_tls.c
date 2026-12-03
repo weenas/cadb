@@ -12,6 +12,8 @@ typedef struct tls_mock {
     size_t incoming_offset;
     unsigned start_tls_count;
     unsigned stls_send_count;
+    uint32_t last_tls_timeout_ms;
+    cadb_err_t tls_result;
 } tls_mock_t;
 
 static void queue_packet(tls_mock_t *mock, uint32_t command, uint32_t arg0,
@@ -94,7 +96,8 @@ static cadb_err_t mock_start_tls(void *context, cadb_socket_t handle,
     (void)cancel;
     assert(handle == 7);
     mock->start_tls_count++;
-    return CADB_OK;
+    mock->last_tls_timeout_ms = timeout_ms;
+    return mock->tls_result;
 }
 
 int main(void)
@@ -117,6 +120,7 @@ int main(void)
     assert(cadb_connect(adb, NULL) == CADB_OK);
     assert(mock.start_tls_count == 1u);
     assert(mock.stls_send_count == 1u);
+    assert(mock.last_tls_timeout_ms == 1000u);
     cadb_destroy(adb);
     cadb_net_destroy(net);
 
@@ -128,6 +132,41 @@ int main(void)
     assert(cadb_create(&adb_config, &adb) == CADB_OK);
     assert(cadb_connect(adb, NULL) == CADB_ERR_PROTOCOL);
     assert(mock.start_tls_count == 0u);
+    cadb_destroy(adb);
+    cadb_net_destroy(net);
+
+    memset(&mock, 0, sizeof(mock));
+    mock.tls_result = CADB_ERR_TIMEOUT;
+    queue_packet(&mock, CADB_CMD_STLS, CADB_STLS_VERSION, 0u);
+    assert(cadb_net_create(&net_config, &net) == CADB_OK);
+    adb_config.net = net;
+    adb_config.socket_handle = 7;
+    assert(cadb_create(&adb_config, &adb) == CADB_OK);
+    assert(cadb_connect(adb, NULL) == CADB_ERR_TIMEOUT);
+    assert(mock.start_tls_count == 1u);
+    cadb_destroy(adb);
+    cadb_net_destroy(net);
+
+    memset(&mock, 0, sizeof(mock));
+    queue_packet(&mock, CADB_CMD_CNXN, CADB_PROTOCOL_VERSION, 4096u);
+    assert(cadb_net_create(&net_config, &net) == CADB_OK);
+    adb_config.net = net;
+    adb_config.socket_handle = 7;
+    assert(cadb_create(&adb_config, &adb) == CADB_OK);
+    assert(cadb_connect(adb, NULL) == CADB_OK);
+    assert(mock.start_tls_count == 0u);
+    assert(mock.stls_send_count == 0u);
+    cadb_destroy(adb);
+    cadb_net_destroy(net);
+
+    memset(&mock, 0, sizeof(mock));
+    queue_packet(&mock, CADB_CMD_STLS, CADB_STLS_VERSION, 0u);
+    ops.start_tls = NULL;
+    assert(cadb_net_create(&net_config, &net) == CADB_OK);
+    adb_config.net = net;
+    adb_config.socket_handle = 7;
+    assert(cadb_create(&adb_config, &adb) == CADB_OK);
+    assert(cadb_connect(adb, NULL) == CADB_ERR_NOT_SUPPORTED);
     cadb_destroy(adb);
     cadb_net_destroy(net);
     puts("ADB STLS upgrade tests passed");
