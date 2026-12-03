@@ -13,6 +13,14 @@ typedef struct v2_mock {
     size_t recv_cap; /* max bytes per receive call; 0 = unlimited */
 } v2_mock_t;
 
+static void store_le32(uint8_t *out, uint32_t value)
+{
+    out[0] = (uint8_t)value;
+    out[1] = (uint8_t)(value >> 8);
+    out[2] = (uint8_t)(value >> 16);
+    out[3] = (uint8_t)(value >> 24);
+}
+
 static void queue_adb_packet(v2_mock_t *mock, uint32_t command, uint32_t arg0,
                              uint32_t arg1, const uint8_t *payload,
                              uint32_t length)
@@ -29,14 +37,6 @@ static void queue_adb_packet(v2_mock_t *mock, uint32_t command, uint32_t arg0,
         memcpy(mock->incoming + mock->incoming_length, payload, length);
         mock->incoming_length += length;
     }
-}
-
-static void store_le32(uint8_t *out, uint32_t value)
-{
-    out[0] = (uint8_t)value;
-    out[1] = (uint8_t)(value >> 8);
-    out[2] = (uint8_t)(value >> 16);
-    out[3] = (uint8_t)(value >> 24);
 }
 
 /* Appends one shell v2 record to a byte buffer; returns the new length. */
@@ -176,7 +176,7 @@ int main(void)
         uint8_t stream[256];
         uint8_t out[64];
         uint8_t err[64];
-        uint8_t exit_payload[4] = {0, 0, 0, 0};
+        uint8_t exit_payload = 0u;
         size_t len = 0;
         cadb_shell_v2_result_t result = {0};
         cadb_net_t *net = NULL;
@@ -187,7 +187,7 @@ int main(void)
                                6u);
         len = append_v2_record(stream, len, 2u, (const uint8_t *)"warn\n",
                                5u);
-        len = append_v2_record(stream, len, 3u, exit_payload, 4u);
+        len = append_v2_record(stream, len, 3u, &exit_payload, 1u);
         mock.recv_cap = 3u;
         queue_handshake(&mock);
         queue_v2_stream(&mock, stream, len, 4u);
@@ -208,17 +208,16 @@ int main(void)
         v2_mock_t mock = {0};
         uint8_t stream[256];
         uint8_t out[64];
-        uint8_t exit_payload[4];
+        uint8_t exit_payload = 42u;
         size_t len = 0;
         cadb_shell_v2_result_t result = {0};
         cadb_net_t *net = NULL;
         cadb_t *adb = NULL;
         cadb_socket_t sock = CADB_INVALID_SOCKET;
 
-        store_le32(exit_payload, 42u);
         len = append_v2_record(stream, len, 1u, (const uint8_t *)"nope\n",
                                5u);
-        len = append_v2_record(stream, len, 3u, exit_payload, 4u);
+        len = append_v2_record(stream, len, 3u, &exit_payload, 1u);
         queue_handshake(&mock);
         queue_v2_stream(&mock, stream, len, 64u);
         queue_close(&mock);
@@ -275,7 +274,7 @@ int main(void)
         teardown_session(net, adb, sock);
     }
 
-    /* Exit record with a length other than 4 is a protocol error. */
+    /* Exit records must contain exactly the AOSP-defined one-byte status. */
     {
         v2_mock_t mock = {0};
         uint8_t stream[256];
@@ -301,16 +300,15 @@ int main(void)
     {
         v2_mock_t mock = {0};
         uint8_t stream[256];
-        uint8_t exit_payload[4];
+        uint8_t exit_payload = 7u;
         size_t len = 0;
         cadb_shell_v2_result_t result = {0};
         cadb_net_t *net = NULL;
         cadb_t *adb = NULL;
         cadb_socket_t sock = CADB_INVALID_SOCKET;
 
-        store_le32(exit_payload, 7u);
         len = append_v2_record(stream, len, 1u, (const uint8_t *)"hello", 5u);
-        len = append_v2_record(stream, len, 3u, exit_payload, 4u);
+        len = append_v2_record(stream, len, 3u, &exit_payload, 1u);
         queue_handshake(&mock);
         queue_v2_stream(&mock, stream, len, 64u);
         queue_close(&mock);
@@ -328,7 +326,7 @@ int main(void)
         uint8_t stream[256];
         uint8_t big[100];
         uint8_t small[10];
-        uint8_t exit_payload[4] = {0, 0, 0, 0};
+        uint8_t exit_payload = 0u;
         size_t len = 0;
         cadb_shell_v2_result_t result = {0};
         cadb_net_t *net = NULL;
@@ -337,7 +335,7 @@ int main(void)
 
         memset(big, 'A', sizeof(big));
         len = append_v2_record(stream, len, 1u, big, (uint32_t)sizeof(big));
-        len = append_v2_record(stream, len, 3u, exit_payload, 4u);
+        len = append_v2_record(stream, len, 3u, &exit_payload, 1u);
         queue_handshake(&mock);
         queue_v2_stream(&mock, stream, len, 64u);
         queue_close(&mock);

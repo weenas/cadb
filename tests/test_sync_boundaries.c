@@ -122,7 +122,7 @@ static void queue_shell_result(mock_peer_t *peer, uint32_t remote_id,
                                const char *output, size_t output_length)
 {
     uint8_t record[5u + 64u];
-    uint8_t exit_record[9] = {3u, 4u, 0u, 0u, 0u, 0u, 0u, 0u, 0u};
+    uint8_t exit_record[6] = {3u, 1u, 0u, 0u, 0u, 0u};
 
     assert(output_length <= 64u);
     record[0] = 1u;
@@ -136,9 +136,6 @@ static void queue_shell_result(mock_peer_t *peer, uint32_t remote_id,
                      (uint32_t)(5u + output_length));
     }
     exit_record[5] = (uint8_t)exit_code;
-    exit_record[6] = (uint8_t)(exit_code >> 8);
-    exit_record[7] = (uint8_t)(exit_code >> 16);
-    exit_record[8] = (uint8_t)(exit_code >> 24);
     queue_packet(peer, CADB_CMD_WRTE, remote_id, local_id, exit_record,
                  sizeof(exit_record));
     queue_packet(peer, CADB_CMD_CLSE, remote_id, local_id, NULL, 0u);
