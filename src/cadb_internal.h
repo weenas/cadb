@@ -1,0 +1,30 @@
+/* SPDX-License-Identifier: MIT */
+#ifndef CADB_INTERNAL_H
+#define CADB_INTERNAL_H
+
+#include "cadb/types.h"
+#include "cadb/net.h"
+
+static inline uint32_t cadb_load_le32(const uint8_t *bytes)
+{
+    return (uint32_t)bytes[0] |
+           ((uint32_t)bytes[1] << 8) |
+           ((uint32_t)bytes[2] << 16) |
+           ((uint32_t)bytes[3] << 24);
+}
+
+static inline void cadb_store_le32(uint8_t *bytes, uint32_t value)
+{
+    bytes[0] = (uint8_t)(value & 0xffu);
+    bytes[1] = (uint8_t)((value >> 8) & 0xffu);
+    bytes[2] = (uint8_t)((value >> 16) & 0xffu);
+    bytes[3] = (uint8_t)((value >> 24) & 0xffu);
+}
+
+bool cadb_is_safe_remote_path(const char *path);
+
+#if defined(CADB_WITH_POSIX_NET)
+const cadb_net_ops_t *cadb_net_posix_ops(void);
+#endif
+
+#endif /* CADB_INTERNAL_H */

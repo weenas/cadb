@@ -1,0 +1,77 @@
+/* SPDX-License-Identifier: MIT */
+#ifndef CADB_NET_H
+#define CADB_NET_H
+
+#include "cadb/types.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef intptr_t cadb_socket_t;
+#define CADB_INVALID_SOCKET ((cadb_socket_t)-1)
+
+typedef struct cadb_net cadb_net_t;
+
+/**
+ * Pluggable transport vtable. All functions except start_tls are required when
+ * providing custom ops.
+ */
+typedef struct cadb_net_ops {
+    cadb_err_t (*connect)(void *context, const cadb_endpoint_t *endpoint,
+                          uint32_t timeout_ms, const cadb_cancel_t *cancel,
+                          cadb_socket_t *out_handle);
+    cadb_err_t (*send)(void *context, cadb_socket_t handle, const uint8_t *data,
+                       size_t length, uint32_t timeout_ms,
+                       const cadb_cancel_t *cancel, size_t *out_sent);
+    cadb_err_t (*receive)(void *context, cadb_socket_t handle, uint8_t *buffer,
+                          size_t capacity, uint32_t timeout_ms,
+                          const cadb_cancel_t *cancel, size_t *out_received);
+    void (*close)(void *context, cadb_socket_t handle);
+    /* Optional in-place TLS upgrade for transports that support ADB STLS. */
+    cadb_err_t (*start_tls)(void *context, cadb_socket_t handle,
+                            uint32_t timeout_ms, const cadb_cancel_t *cancel);
+} cadb_net_ops_t;
+
+/**
+ * Transport configuration.
+ * - ops == NULL selects the built-in POSIX TCP backend (if compiled in).
+ * - ops and context are borrowed and must outlive cadb_net_t.
+ * - A successful connect returns a socket handle owned by the caller;
+ *   cadb_net_destroy does not close outstanding handles.
+ * - timeout_ms == 0 selects default_timeout_ms (defaults to 10000 ms if 0).
+ */
+typedef struct cadb_net_config {
+    const cadb_net_ops_t *ops;
+    void *context;
+    uint32_t default_timeout_ms;
+} cadb_net_config_t;
+
+CADB_API cadb_err_t cadb_net_create(const cadb_net_config_t *config,
+                                    cadb_net_t **out_net);
+CADB_API void cadb_net_destroy(cadb_net_t *net);
+
+CADB_API cadb_err_t cadb_net_connect(cadb_net_t *net,
+                                     const cadb_endpoint_t *endpoint,
+                                     uint32_t timeout_ms,
+                                     const cadb_cancel_t *cancel,
+                                     cadb_socket_t *out_handle);
+CADB_API cadb_err_t cadb_net_send_all(cadb_net_t *net, cadb_socket_t handle,
+                                      const uint8_t *data, size_t length,
+                                      uint32_t timeout_ms,
+                                      const cadb_cancel_t *cancel);
+CADB_API cadb_err_t cadb_net_receive_exact(cadb_net_t *net,
+                                           cadb_socket_t handle,
+                                           uint8_t *buffer, size_t length,
+                                           uint32_t timeout_ms,
+                                           const cadb_cancel_t *cancel);
+CADB_API void cadb_net_close(cadb_net_t *net, cadb_socket_t handle);
+CADB_API cadb_err_t cadb_net_start_tls(cadb_net_t *net, cadb_socket_t handle,
+                                       uint32_t timeout_ms,
+                                       const cadb_cancel_t *cancel);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* CADB_NET_H */

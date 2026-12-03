@@ -1,0 +1,134 @@
+cmake_minimum_required(VERSION 3.16)
+
+project(cadb
+    VERSION 0.1.0
+    DESCRIPTION "Lightweight C11 client library for talking directly to adbd over TCP"
+    LANGUAGES C
+)
+
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    set(CADB_IS_TOP_LEVEL ON)
+else()
+    set(CADB_IS_TOP_LEVEL OFF)
+endif()
+
+option(BUILD_SHARED_LIBS "Build cadb as a shared library" OFF)
+option(CADB_BUILD_TESTS "Build cadb unit tests" ${CADB_IS_TOP_LEVEL})
+option(CADB_BUILD_EXAMPLES "Build cadb example programs" ${CADB_IS_TOP_LEVEL})
+option(CADB_ENABLE_INSTALL "Generate install and package config rules" ${CADB_IS_TOP_LEVEL})
+option(CADB_STRICT_WARNINGS "Enable strict compiler warnings" ${CADB_IS_TOP_LEVEL})
+
+if(WIN32)
+    option(CADB_WITH_POSIX_NET "Enable built-in POSIX TCP backend" OFF)
+else()
+    option(CADB_WITH_POSIX_NET "Enable built-in POSIX TCP backend" ON)
+endif()
+
+set(CADB_SOURCES
+    src/cadb_types.c
+    src/cadb_net.c
+    src/cadb_adb_packet.c
+    src/cadb_adb.c
+    src/cadb_sync.c
+    src/cadb_task.c
+    src/cadb_discovery.c
+)
+
+if(CADB_WITH_POSIX_NET)
+    list(APPEND CADB_SOURCES src/cadb_net_posix.c)
+endif()
+
+add_library(cadb ${CADB_SOURCES})
+add_library(cadb::cadb ALIAS cadb)
+
+target_include_directories(cadb
+    PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<INSTALL_INTERFACE:include>
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+
+target_compile_features(cadb PUBLIC c_std_11)
+set_target_properties(cadb PROPERTIES
+    C_EXTENSIONS OFF
+    C_VISIBILITY_PRESET hidden
+    VISIBILITY_INLINES_HIDDEN ON
+    VERSION ${PROJECT_VERSION}
+    SOVERSION ${PROJECT_VERSION_MAJOR}
+)
+
+target_compile_definitions(cadb PRIVATE CADB_BUILDING_LIB)
+if(NOT BUILD_SHARED_LIBS)
+    target_compile_definitions(cadb PUBLIC CADB_STATIC)
+endif()
+if(CADB_WITH_POSIX_NET)
+    target_compile_definitions(cadb PRIVATE CADB_WITH_POSIX_NET=1)
+endif()
+
+if(CADB_STRICT_WARNINGS)
+    if(MSVC)
+        target_compile_options(cadb PRIVATE /W4)
+    else()
+        target_compile_options(cadb PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion)
+    endif()
+endif()
+
+if(CADB_BUILD_EXAMPLES)
+    add_subdirectory(examples)
+endif()
+
+if(CADB_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()
+
+if(CADB_ENABLE_INSTALL)
+    include(GNUInstallDirs)
+    include(CMakePackageConfigHelpers)
+
+    install(TARGETS cadb
+        EXPORT cadbTargets
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+    )
+
+    install(DIRECTORY include/cadb
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+    )
+
+    install(EXPORT cadbTargets
+        FILE cadbTargets.cmake
+        NAMESPACE cadb::
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/cadb
+    )
+
+    configure_package_config_file(
+        ${CMAKE_CURRENT_SOURCE_DIR}/cmake/cadbConfig.cmake.in
+        ${CMAKE_CURRENT_BINARY_DIR}/cadbConfig.cmake
+        INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/cadb
+    )
+
+    write_basic_package_version_file(
+        ${CMAKE_CURRENT_BINARY_DIR}/cadbConfigVersion.cmake
+        VERSION ${PROJECT_VERSION}
+        COMPATIBILITY SameMajorVersion
+    )
+
+    install(FILES
+        ${CMAKE_CURRENT_BINARY_DIR}/cadbConfig.cmake
+        ${CMAKE_CURRENT_BINARY_DIR}/cadbConfigVersion.cmake
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/cadb
+    )
+
+    configure_file(
+        ${CMAKE_CURRENT_SOURCE_DIR}/cmake/cadb.pc.in
+        ${CMAKE_CURRENT_BINARY_DIR}/cadb.pc
+        @ONLY
+    )
+
+    install(FILES ${CMAKE_CURRENT_BINARY_DIR}/cadb.pc
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig
+    )
+endif()

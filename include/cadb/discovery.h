@@ -1,0 +1,30 @@
+/* SPDX-License-Identifier: MIT */
+#ifndef CADB_DISCOVERY_H
+#define CADB_DISCOVERY_H
+
+#include "cadb/net.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef cadb_err_t (*cadb_device_found_fn)(void *context,
+                                           const cadb_device_info_t *device);
+
+typedef struct cadb_discovery_options {
+    const char *ipv4_subnet_prefix; /* e.g. "192.168.1" */
+    uint8_t first_host;             /* 1..254 */
+    uint8_t last_host;              /* first_host..254 */
+    uint16_t port;                  /* e.g. CADB_DEFAULT_PORT (5555) */
+    uint32_t timeout_ms;
+} cadb_discovery_options_t;
+
+CADB_API cadb_err_t cadb_discover_ipv4_range(
+    cadb_net_t *net, const cadb_discovery_options_t *options,
+    cadb_device_found_fn callback, void *context, const cadb_cancel_t *cancel);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* CADB_DISCOVERY_H */
