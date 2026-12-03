@@ -238,7 +238,13 @@ cadb_err_t cadb_connect(cadb_t *adb, const cadb_cancel_t *cancel)
         }
 
         if (packet.command == CADB_CMD_CNXN) {
-            if (packet.arg1 > 0u && packet.arg1 < adb->max_payload) {
+            if (packet.arg0 < CADB_PROTOCOL_MIN_VERSION ||
+                packet.arg0 > adb->config.protocol_version ||
+                packet.arg1 == 0u) {
+                err = CADB_ERR_PROTOCOL;
+                break;
+            }
+            if (packet.arg1 < adb->max_payload) {
                 adb->max_payload = packet.arg1;
             }
             if (packet.payload_length > 0u) {
