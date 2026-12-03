@@ -62,7 +62,15 @@ static void consume_sync_records(mock_peer_t *peer)
                           ((uint32_t)peer->sync_record[5] << 8) |
                           ((uint32_t)peer->sync_record[6] << 16) |
                           ((uint32_t)peer->sync_record[7] << 24);
-        size_t record_length = 8u + (size_t)length;
+        size_t record_length;
+
+        /* DONE has no payload: its size field is the file size, not a
+           payload length, so the record is exactly 8 bytes. */
+        if (memcmp(peer->sync_record, "DONE", 4) == 0) {
+            record_length = 8u;
+        } else {
+            record_length = 8u + (size_t)length;
+        }
         assert(record_length <= sizeof(peer->sync_record));
         if (peer->sync_length < record_length) {
             return;

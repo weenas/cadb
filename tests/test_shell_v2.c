@@ -137,12 +137,14 @@ static void mock_close(void *context, cadb_socket_t handle)
     (void)handle;
 }
 
+/* File-scope: net ops are borrowed by cadb_net_t and must outlive it. */
+static const cadb_net_ops_t v2_ops = {mock_connect, mock_send, mock_receive,
+                                      mock_close, NULL};
+
 static void setup_session(v2_mock_t *mock, cadb_net_t **out_net,
                           cadb_t **out_adb, cadb_socket_t *out_sock)
 {
-    cadb_net_ops_t ops = {mock_connect, mock_send, mock_receive, mock_close,
-                          NULL};
-    cadb_net_config_t net_config = {&ops, mock, 1000u};
+    cadb_net_config_t net_config = {&v2_ops, mock, 1000u};
     cadb_endpoint_t endpoint = {{0}, 5555u};
     cadb_config_t adb_config = {0};
     cadb_net_t *net = NULL;
