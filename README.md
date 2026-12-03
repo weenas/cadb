@@ -89,6 +89,23 @@ ctest --test-dir build --output-on-failure
 | `CADB_ENABLE_INSTALL` | `ON` / `OFF` | Enable `cmake --install` rules, `cadbConfig.cmake`, and `cadb.pc` |
 | `CADB_WITH_POSIX_NET` | `ON` (non-Windows) / `OFF` (Windows) | Compile the built-in POSIX TCP transport |
 | `CADB_STRICT_WARNINGS` | `ON` / `OFF` | Enable `-Wall -Wextra -Wpedantic -Wshadow -Wconversion` (or `/W4`) |
+| `CADB_ENABLE_SANITIZERS` | `OFF` | Instrument cadb and its tests/examples with AddressSanitizer and UndefinedBehaviorSanitizer (GCC/Clang only) |
+
+### Address and Undefined Behavior Sanitizer Checks
+
+On GCC or Clang toolchains, enable both sanitizers for the library and test executables:
+
+```sh
+cmake -S . -B build-sanitize \
+  -DCMAKE_BUILD_TYPE=Debug \
+  -DCADB_BUILD_TESTS=ON \
+  -DCADB_BUILD_EXAMPLES=OFF \
+  -DCADB_ENABLE_SANITIZERS=ON
+cmake --build build-sanitize --parallel
+ctest --test-dir build-sanitize --output-on-failure
+```
+
+Sanitizer instrumentation is opt-in and does not affect normal or downstream builds unless explicitly enabled.
 
 ## Integrating into Downstream Projects
 
