@@ -16,6 +16,10 @@ typedef struct cadb_net cadb_net_t;
 /**
  * Pluggable transport vtable. All functions except start_tls are required when
  * providing custom ops. Callers must serialize operations on a handle.
+ * Every callback must honor its timeout and poll cancel while blocked. Connect
+ * must set a valid handle only on success; a handle returned with an error is
+ * closed by cadb. Send/receive may complete partially, but CADB_OK with zero
+ * progress or a byte count larger than requested is treated as CADB_ERR_IO.
  */
 typedef struct cadb_net_ops {
     cadb_err_t (*connect)(void *context, const cadb_endpoint_t *endpoint,
@@ -45,6 +49,9 @@ typedef struct cadb_net_ops {
  * - ops and context are borrowed and must outlive cadb_net_t.
  * - A successful connect returns a socket handle owned by the caller;
  *   cadb_net_destroy does not close outstanding handles.
+ * - send/receive callbacks may return partial progress; cadb loops until the
+ *   requested byte count is transferred. Each callback invocation must obey
+ *   its own timeout and cancellation arguments.
  * - The built-in POSIX backend accepts numeric IPv4/IPv6 hosts only so DNS
  *   resolution cannot block beyond the configured deadline or ignore cancel.
  *   Custom transports may resolve hostnames if they honor timeout/cancel.
