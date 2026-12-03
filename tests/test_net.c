@@ -207,12 +207,26 @@ static void test_pre_cancelled_io(void)
     cadb_cancel_destroy(cancel);
 }
 
+static void test_missing_tls_hook(void)
+{
+    mock_t m = {0};
+    const cadb_net_ops_t ops = {mconnect, msend, mrecv, mclose, NULL};
+    cadb_net_config_t c = {&ops, &m, 10u};
+    cadb_net_t *n = NULL;
+
+    assert(cadb_net_create(&c, &n) == CADB_OK);
+    assert(cadb_net_start_tls(n, 1, 10u, NULL) == CADB_ERR_NOT_SUPPORTED);
+    assert(m.send_calls == 0u && m.recv_calls == 0u);
+    cadb_net_destroy(n);
+}
+
 int main(void)
 {
     test_short_io();
     test_no_progress();
     test_custom_callback_contracts();
     test_pre_cancelled_io();
+    test_missing_tls_hook();
     puts("Net abstraction tests passed");
     return 0;
 }

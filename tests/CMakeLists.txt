@@ -21,4 +21,6 @@ cadb_add_test(cadb_test_shell_v2 test_shell_v2.c)
 
 if(CADB_WITH_POSIX_NET)
     cadb_add_test(cadb_test_net_posix test_net_posix.c)
+else()
+    cadb_add_test(cadb_test_net_no_backend test_net_no_backend.c)
 endif()

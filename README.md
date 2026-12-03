@@ -48,6 +48,20 @@ To keep the library small, auditable, and MIT-pure, `cadb` intentionally exclude
 - **No `SYNC` `pull` / `stat` / `list` yet**: Current `cadb_sync` focuses on pushing files (`SEND`/`DATA`/`DONE`) and removing temporary remote files.
 - **No built-in Winsock2 backend yet**: Built-in networking targets POSIX (`macOS`, `Linux`, `Android`, `iOS`); Windows consumers can plug in a `cadb_net_ops_t` implementation.
 
+### Unsupported behavior and error codes
+
+| Condition | Stable behavior |
+| --- | --- |
+| Built-in backend was not compiled and `cadb_net_create()` receives `ops == NULL` | Returns `CADB_ERR_NOT_SUPPORTED`; sets `*out_net` to `NULL`. Provide a custom `cadb_net_ops_t` to use the library without the POSIX backend. |
+| An ADB peer requests the STLS upgrade but the transport has no `start_tls` callback | Returns `CADB_ERR_NOT_SUPPORTED`; the caller must provide a TLS-capable transport or use an already-TLS-connected handle. |
+| A second stream is opened while one is active | Returns `CADB_ERR_BUSY`; close the active stream before opening another. Session calls must be serialized by the caller. |
+| USB, host-side ADB server, SYNC pull/stat/list, or a built-in Windows socket backend | These operations have no public entry point in this version, so cannot be invoked and do not return a runtime error. If a later API exposes one while its backend remains unavailable, it will return `CADB_ERR_NOT_SUPPORTED`. |
+
+`CADB_ERR_NOT_SUPPORTED` is reserved for a known operation or backend that the
+current build/transport cannot provide. It is distinct from `CADB_ERR_IO`, which
+reports a failed supported operation. Applications can map the stable enum to
+their own platform-specific guidance.
+
 ## Directory Layout
 
 ```text
