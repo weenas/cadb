@@ -93,6 +93,8 @@ const char *cadb_err_str(cadb_err_t err)
         return "CADB_ERR_INSTALL";
     case CADB_ERR_INTERNAL:
         return "CADB_ERR_INTERNAL";
+    case CADB_ERR_COMMAND_FAILED:
+        return "CADB_ERR_COMMAND_FAILED";
     default:
         return "CADB_ERR_UNKNOWN";
     }

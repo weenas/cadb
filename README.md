@@ -14,7 +14,8 @@ Lightweight C11 client library for talking directly to `adbd` over TCP.
   - Callback-based `AUTH` (`TOKEN` / `SIGNATURE` / `RSAPUBLICKEY`) — private keys and RSA crypto stay outside the library.
   - Optional `STLS` upgrade hook via `cadb_net_ops_t.start_tls`.
   - Multiplexed ADB streams (`OPEN` / `OKAY` / `WRTE` / `CLSE`), arbitrary-sized `cadb_stream_read()`, and one-shot `cadb_exec()`.
-- **Timeout & thread-safe cancellation**: Built-in POSIX TCP backend (`poll` + non-blocking `connect`/I/O) with per-operation deadlines and thread-safe `cadb_cancel_t` tokens.
+  - Shell v2 (`shell,v2:`) via `cadb_exec_shell_v2()`: separate stdout/stderr capture and the remote exit code. Task helpers (`install` / `query` / `key` / `text` / `exec`) use it and report a nonzero exit as `CADB_ERR_COMMAND_FAILED` (install maps it to `CADB_ERR_INSTALL`).
+- **Timeout & thread-safe cancellation**: Built-in POSIX TCP backend (`poll` + non-blocking `connect`/I/O) with per-operation deadlines and thread-safe `cadb_cancel_t` tokens. Note: a session itself is single-threaded — only one stream may be active at a time; share only the cancel token across threads.
 - **Pluggable transport**: Inject custom `cadb_net_ops_t` for TLS wrappers, platform socket stacks (iOS Network.framework / Android Java sockets / Winsock), or deterministic unit-test mocks.
 - **SYNC & high-level helpers**:
   - `cadb_sync`: Chunked file push (`<= 65536` bytes per `DATA` packet) with progress callback, cancellation, and best-effort remote cleanup on failure.
@@ -143,7 +144,8 @@ Uses `OpenSSL::Crypto` to read `$CADB_KEY` or `~/.android/adbkey` (2048-bit RSA 
 # Query device properties
 ./build/examples/cadb_cli 192.168.1.80 5555 info
 
-# Run a shell command
+# Run a shell command (shell v2: stdout on stdout, stderr on stderr,
+# remote exit code printed and returned as the process exit code)
 ./build/examples/cadb_cli 192.168.1.80 5555 shell "getprop ro.product.model"
 
 # Push a file via SYNC

@@ -78,6 +78,8 @@ static void consume_sync_records(mock_peer_t *peer)
             }
         } else if (memcmp(peer->sync_record, "DONE", 4) == 0) {
             static const uint8_t reply[8] = {'O', 'K', 'A', 'Y', 0, 0, 0, 0};
+
+            assert(length == (uint32_t)peer->total_data_bytes);
             queue_packet(peer, CADB_CMD_WRTE, peer->remote_id, peer->local_id,
                          reply, sizeof(reply));
         }

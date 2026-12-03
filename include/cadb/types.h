@@ -22,7 +22,8 @@ typedef enum cadb_err {
     CADB_ERR_AUTH = 7,
     CADB_ERR_NOT_SUPPORTED = 8,
     CADB_ERR_INSTALL = 9,
-    CADB_ERR_INTERNAL = 10
+    CADB_ERR_INTERNAL = 10,
+    CADB_ERR_COMMAND_FAILED = 11
 } cadb_err_t;
 
 typedef enum cadb_device_kind {

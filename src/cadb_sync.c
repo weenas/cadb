@@ -101,7 +101,7 @@ cadb_err_t cadb_sync_push_file(cadb_sync_t *sync, const char *local_path,
         return CADB_ERR_IO;
     }
     if (fseek(file, 0, SEEK_END) != 0 || (file_size = ftell(file)) < 0 ||
-        fseek(file, 0, SEEK_SET) != 0) {
+        (uint64_t)file_size > UINT32_MAX || fseek(file, 0, SEEK_SET) != 0) {
         err = CADB_ERR_IO;
         goto cleanup;
     }
@@ -168,6 +168,8 @@ cadb_err_t cadb_sync_push_file(cadb_sync_t *sync, const char *local_path,
 
     if (err == CADB_OK) {
         uint8_t done[8] = {'D', 'O', 'N', 'E', 0u, 0u, 0u, 0u};
+
+        cadb_store_le32(done + 4, (uint32_t)file_size);
         err = cadb_stream_write(stream, done, sizeof(done), cancel);
     }
 

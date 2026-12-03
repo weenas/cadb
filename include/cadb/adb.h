@@ -34,6 +34,31 @@ typedef enum cadb_auth_type {
 } cadb_auth_type_t;
 
 /**
+ * Shell v2 sub-packet ids (AOSP shell_service.cpp). A shell v2 stream is a
+ * sequence of these records: 1-byte id, 4-byte little-endian payload length,
+ * payload. The device sends stdout (1) / stderr (2) records followed by a
+ * single exit record (3, 4-byte little-endian exit code), then closes the
+ * stream. Records may split across ADB packets at any byte boundary.
+ */
+#define CADB_SHELL_V2_STDIN 0u
+#define CADB_SHELL_V2_STDOUT 1u
+#define CADB_SHELL_V2_STDERR 2u
+#define CADB_SHELL_V2_EXIT 3u
+
+/**
+ * Result of a shell v2 execution.
+ * - exit_code is the remote process exit status, or -1 when the device
+ *   closed the stream without sending an exit record.
+ * - stdout_length / stderr_length report the bytes stored in the caller
+ *   buffers (up to their capacities; excess output is drained and discarded).
+ */
+typedef struct cadb_shell_v2_result {
+    int exit_code;
+    size_t stdout_length;
+    size_t stderr_length;
+} cadb_shell_v2_result_t;
+
+/**
  * Packet header and borrowed payload view.
  * Header encoding/decoding uses the 24-byte little-endian ADB framing format.
  * Decode validates magic and payload_length bounds and leaves payload as NULL.
@@ -108,12 +133,22 @@ CADB_API bool cadb_is_connected(const cadb_t *adb);
 CADB_API uint32_t cadb_get_max_payload(const cadb_t *adb);
 CADB_API const char *cadb_get_peer_banner(const cadb_t *adb);
 
+/**
+ * Opens a service stream. Only one stream may be active at a time on a
+ * session: the session has no demultiplexer, so packets for a second stream
+ * fail reads on the first, and a session must not be used concurrently from
+ * multiple threads (share only the cancellation token across threads).
+ */
 CADB_API cadb_err_t cadb_open_stream(cadb_t *adb, const char *service,
                                      const cadb_cancel_t *cancel,
                                      cadb_stream_t **out_stream);
 CADB_API cadb_err_t cadb_stream_write(cadb_stream_t *stream,
                                       const uint8_t *data, size_t length,
                                       const cadb_cancel_t *cancel);
+/**
+ * Reads the next bytes from a stream. *out_read == 0 means the peer closed
+ * the stream (end of stream); any further read also returns 0.
+ */
 CADB_API cadb_err_t cadb_stream_read(cadb_stream_t *stream, uint8_t *buffer,
                                      size_t capacity, size_t *out_read,
                                      const cadb_cancel_t *cancel);
@@ -127,6 +162,22 @@ CADB_API void cadb_stream_close(cadb_stream_t *stream);
 CADB_API cadb_err_t cadb_exec(cadb_t *adb, const char *service,
                               uint8_t *response, size_t capacity,
                               size_t *out_length, const cadb_cancel_t *cancel);
+
+/**
+ * Runs a command with the shell v2 protocol ("shell,v2:<command>") and
+ * reports the remote exit code. stdout_buf / stderr_buf may be NULL with
+ * capacity 0 to discard that stream. Returns CADB_OK when the protocol
+ * exchange completed; the exit code is data, not a transport error, so
+ * callers must check out_result->exit_code (0 means the command succeeded).
+ * out_result may be NULL when only the transport result matters.
+ */
+CADB_API cadb_err_t cadb_exec_shell_v2(cadb_t *adb, const char *command,
+                                       uint8_t *stdout_buf,
+                                       size_t stdout_capacity,
+                                       uint8_t *stderr_buf,
+                                       size_t stderr_capacity,
+                                       cadb_shell_v2_result_t *out_result,
+                                       const cadb_cancel_t *cancel);
 
 #ifdef __cplusplus
 }

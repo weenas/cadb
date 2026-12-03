@@ -32,14 +32,24 @@ static cadb_err_t run_shell(cadb_task_runner_t *runner, const char *command,
                             uint8_t *output, size_t capacity,
                             size_t *out_length, const cadb_cancel_t *cancel)
 {
-    char service[2048];
+    cadb_shell_v2_result_t result = {0};
+    cadb_err_t err;
 
-    if (snprintf(service, sizeof(service), "shell:%s", command) >=
-        (int)sizeof(service)) {
-        return CADB_ERR_INVALID_ARGUMENT;
+    err = cadb_exec_shell_v2(runner->config.adb, command, output, capacity,
+                             NULL, 0u, &result, cancel);
+    if (err != CADB_OK) {
+        return err;
     }
-    return cadb_exec(runner->config.adb, service, output, capacity, out_length,
-                     cancel);
+    if (out_length != NULL) {
+        *out_length = result.stdout_length;
+    }
+    if (result.exit_code < 0) {
+        return CADB_ERR_PROTOCOL;
+    }
+    if (result.exit_code != 0) {
+        return CADB_ERR_COMMAND_FAILED;
+    }
+    return CADB_OK;
 }
 
 static void copy_next_line(char *destination, size_t capacity,
@@ -78,23 +88,6 @@ static void copy_next_line(char *destination, size_t capacity,
             ++(*offset);
         }
     }
-}
-
-static bool contains_bytes(const uint8_t *source, size_t length,
-                           const char *needle, size_t needle_length)
-{
-    size_t i;
-
-    if (source == NULL || needle == NULL || needle_length == 0u ||
-        length < needle_length) {
-        return false;
-    }
-    for (i = 0; i <= length - needle_length; ++i) {
-        if (memcmp(source + i, needle, needle_length) == 0) {
-            return true;
-        }
-    }
-    return false;
 }
 
 cadb_err_t cadb_task_runner_create(const cadb_task_config_t *config,
@@ -332,6 +325,9 @@ cadb_err_t cadb_task_install_apk(cadb_task_runner_t *runner,
 
     err = run_shell(runner, command, response, sizeof(response), &length,
                     cancel);
+    if (err == CADB_ERR_COMMAND_FAILED) {
+        err = CADB_ERR_INSTALL;
+    }
 
     if (request->install_output != NULL &&
         request->install_output_capacity > 0u) {
@@ -347,9 +343,6 @@ cadb_err_t cadb_task_install_apk(cadb_task_runner_t *runner,
         }
     }
 
-    if (err == CADB_OK && !contains_bytes(response, length, "Success", 7u)) {
-        err = CADB_ERR_INSTALL;
-    }
     if (err == CADB_OK) {
         stage = CADB_TASK_STAGE_COMPLETE;
     }

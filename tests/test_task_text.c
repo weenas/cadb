@@ -67,6 +67,29 @@ static cadb_err_t mock_connect(void *context, const cadb_endpoint_t *endpoint,
     return CADB_OK;
 }
 
+static void store_le32(uint8_t *out, uint32_t value)
+{
+    out[0] = (uint8_t)value;
+    out[1] = (uint8_t)(value >> 8);
+    out[2] = (uint8_t)(value >> 16);
+    out[3] = (uint8_t)(value >> 24);
+}
+
+/* Wraps payload in one shell v2 record (id + LE32 length + payload). */
+static void queue_v2_record(mock_peer_t *peer, uint32_t remote, uint32_t local,
+                            uint8_t id, const uint8_t *payload, uint32_t length)
+{
+    uint8_t record[5 + 512];
+
+    assert(5u + length <= sizeof(record));
+    record[0] = id;
+    store_le32(record + 1, length);
+    if (length > 0u) {
+        memcpy(record + 5, payload, length);
+    }
+    queue_packet(peer, CADB_CMD_WRTE, remote, local, record, 5u + length);
+}
+
 static cadb_err_t mock_send(void *context, cadb_socket_t handle,
                             const uint8_t *data, size_t length,
                             uint32_t timeout_ms, const cadb_cancel_t *cancel,
@@ -87,15 +110,19 @@ static cadb_err_t mock_send(void *context, cadb_socket_t handle,
                      0u);
     } else if (packet.command == CADB_CMD_OPEN) {
         uint32_t remote = ++peer->remote_id;
+        uint8_t exit_payload[4] = {0, 0, 0, 0};
+
         queue_packet(peer, CADB_CMD_OKAY, remote, packet.arg0, NULL, 0u);
         if (peer->emit_device_info) {
             static const char props[] =
                 "null\nBRAVIA\nSony\nSony\n11\n30\narm64-v8a\nSER123\nhk\n";
-            queue_packet(peer, CADB_CMD_WRTE, remote, packet.arg0,
-                         (const uint8_t *)props,
-                         (uint32_t)(sizeof(props) - 1u));
+            queue_v2_record(peer, remote, packet.arg0, 1u,
+                            (const uint8_t *)props,
+                            (uint32_t)(sizeof(props) - 1u));
             peer->emit_device_info = false;
         }
+        queue_v2_record(peer, remote, packet.arg0, 3u, exit_payload,
+                        sizeof(exit_payload));
         queue_packet(peer, CADB_CMD_CLSE, remote, packet.arg0, NULL, 0u);
     }
     return CADB_OK;
