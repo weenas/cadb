@@ -19,6 +19,7 @@ struct cadb_session {
     size_t closed_next;
     bool stream_open;
     char peer_banner[1024];
+    bool connect_started;
     bool connected;
 };
 
@@ -181,6 +182,12 @@ cadb_err_t cadb_connect(cadb_t *adb, const cadb_cancel_t *cancel)
     if (adb == NULL) {
         return CADB_ERR_INVALID_ARGUMENT;
     }
+    if (adb->connect_started) {
+        return CADB_ERR_BUSY;
+    }
+    if (cadb_cancel_is_triggered(cancel)) {
+        return CADB_ERR_CANCELLED;
+    }
 
     connect_timeout = adb->config.auth_timeout_ms != 0u
                           ? adb->config.auth_timeout_ms
@@ -198,6 +205,7 @@ cadb_err_t cadb_connect(cadb_t *adb, const cadb_cancel_t *cancel)
         return CADB_ERR_NO_MEMORY;
     }
 
+    adb->connect_started = true;
     err = send_packet(adb, CADB_CMD_CNXN, adb->config.protocol_version,
                       adb->max_payload, (const uint8_t *)banner,
                       (uint32_t)banner_len, connect_timeout, cancel);

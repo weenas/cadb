@@ -153,15 +153,20 @@ static void test_cancel_during_handshake(void)
     cadb_t *adb = NULL;
 
     assert(cadb_cancel_create(&cancel) == CADB_OK);
-    peer.cancel_after_send = cancel;
 
     assert(cadb_net_create(&net_config, &net) == CADB_OK);
     assert(cadb_net_connect(net, &endpoint, 1000u, NULL,
                             &adb_config.socket_handle) == CADB_OK);
     adb_config.net = net;
     assert(cadb_create(&adb_config, &adb) == CADB_OK);
+    cadb_cancel_trigger(cancel);
+    assert(cadb_connect(adb, cancel) == CADB_ERR_CANCELLED);
+    cadb_cancel_reset(cancel);
+    peer.cancel_after_send = cancel;
     assert(cadb_connect(adb, cancel) == CADB_ERR_CANCELLED);
     assert(peer.incoming_length == 0u && peer.incoming_offset == 0u);
+    cadb_cancel_reset(cancel);
+    assert(cadb_connect(adb, cancel) == CADB_ERR_BUSY);
 
     cadb_destroy(adb);
     cadb_net_close(net, adb_config.socket_handle);
@@ -190,6 +195,7 @@ int main(void)
     adb_config.auth.get_public_key = get_public_key;
     assert(cadb_create(&adb_config, &adb) == CADB_OK);
     assert(cadb_connect(adb, NULL) == CADB_OK);
+    assert(cadb_connect(adb, NULL) == CADB_ERR_BUSY);
     assert(peer.sign_calls == 1u);
     assert(peer.signature_packets == 1u);
     assert(peer.public_key_calls == 1u);

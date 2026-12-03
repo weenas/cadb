@@ -135,6 +135,8 @@ CADB_API cadb_err_t cadb_validate_payload(const cadb_packet_t *packet,
                                           const uint8_t *payload,
                                           size_t length);
 
+/* A session permits one handshake attempt. After a handshake attempt fails or
+ * is cancelled, discard its socket/session and create a fresh connection. */
 CADB_API cadb_err_t cadb_connect(cadb_t *adb, const cadb_cancel_t *cancel);
 CADB_API bool cadb_is_connected(const cadb_t *adb);
 CADB_API uint32_t cadb_get_max_payload(const cadb_t *adb);
