@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MIT */
+#undef NDEBUG
 #include "cadb/cadb.h"
 
 #include <assert.h>

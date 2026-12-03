@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MIT */
+#undef NDEBUG
 #define _POSIX_C_SOURCE 200809L
 #include "cadb/sync.h"
 

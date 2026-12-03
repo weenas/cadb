@@ -1,0 +1,172 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Ubuntu GCC (Static)
+            os: ubuntu-latest
+            cc: gcc
+            shared: "OFF"
+            disable_openssl: "OFF"
+          - name: Ubuntu Clang (Shared, No OpenSSL)
+            os: ubuntu-latest
+            cc: clang
+            shared: "ON"
+            disable_openssl: "ON"
+          - name: macOS Clang (Static)
+            os: macos-latest
+            cc: clang
+            shared: "OFF"
+            disable_openssl: "OFF"
+          - name: macOS Clang (Shared)
+            os: macos-latest
+            cc: clang
+            shared: "ON"
+            disable_openssl: "OFF"
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Configure CMake
+        shell: bash
+        env:
+          CC: ${{ matrix.cc }}
+        run: |
+          extra_args=()
+          if [[ "${{ matrix.disable_openssl }}" == "ON" ]]; then
+            extra_args+=(-DCMAKE_DISABLE_FIND_PACKAGE_OpenSSL=TRUE)
+          elif [[ "${{ runner.os }}" == "macOS" ]] && command -v brew >/dev/null 2>&1; then
+            openssl_prefix="$(brew --prefix openssl@3 2>/dev/null || true)"
+            if [[ -n "$openssl_prefix" && -d "$openssl_prefix" ]]; then
+              extra_args+=(-DCMAKE_PREFIX_PATH="$openssl_prefix")
+            fi
+          fi
+          cmake -S . -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS="${{ matrix.shared }}" \
+            -DCADB_BUILD_TESTS=ON \
+            -DCADB_BUILD_EXAMPLES=ON \
+            -DCADB_STRICT_WARNINGS=ON \
+            -DCMAKE_C_FLAGS="-Werror" \
+            "${extra_args[@]}"
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Run CTest
+        run: ctest --test-dir build --output-on-failure
+
+  install-and-consume:
+    name: Install & Downstream Integration
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Build and install cadb
+        run: |
+          cmake -S . -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCADB_BUILD_TESTS=OFF \
+            -DCADB_BUILD_EXAMPLES=OFF \
+            -DCADB_ENABLE_INSTALL=ON
+          cmake --build build --parallel
+          cmake --install build --prefix "$RUNNER_TEMP/cadb_install"
+
+      - name: Verify find_package consumer (C11 & C++17)
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/consumer_find_pkg"
+          cat > "$RUNNER_TEMP/consumer_find_pkg/CMakeLists.txt" <<'EOF'
+          cmake_minimum_required(VERSION 3.16)
+          project(cadb_consumer LANGUAGES C CXX)
+          find_package(cadb REQUIRED)
+
+          add_executable(c_app main.c)
+          target_link_libraries(c_app PRIVATE cadb::cadb)
+          target_compile_features(c_app PRIVATE c_std_11)
+          set_target_properties(c_app PROPERTIES C_EXTENSIONS OFF)
+
+          add_executable(cxx_app main.cpp)
+          target_link_libraries(cxx_app PRIVATE cadb::cadb)
+          target_compile_features(cxx_app PRIVATE cxx_std_17)
+          set_target_properties(cxx_app PROPERTIES CXX_EXTENSIONS OFF)
+          EOF
+
+          cat > "$RUNNER_TEMP/consumer_find_pkg/main.c" <<'EOF'
+          #include <cadb/cadb.h>
+          #include <assert.h>
+          int main(void) {
+              cadb_cancel_t *cancel = NULL;
+              assert(cadb_version_number() > 0u);
+              assert(cadb_cancel_create(&cancel) == CADB_OK);
+              cadb_cancel_trigger(cancel);
+              assert(cadb_cancel_is_triggered(cancel));
+              cadb_cancel_destroy(cancel);
+              return 0;
+          }
+          EOF
+
+          cat > "$RUNNER_TEMP/consumer_find_pkg/main.cpp" <<'EOF'
+          #include <cadb/cadb.h>
+          #include <cassert>
+          int main() {
+              cadb_cancel_t *cancel = nullptr;
+              assert(cadb_version_number() > 0u);
+              assert(cadb_cancel_create(&cancel) == CADB_OK);
+              cadb_cancel_trigger(cancel);
+              assert(cadb_cancel_is_triggered(cancel));
+              cadb_cancel_destroy(cancel);
+              return 0;
+          }
+          EOF
+
+          cmake -S "$RUNNER_TEMP/consumer_find_pkg" -B "$RUNNER_TEMP/consumer_find_pkg/build" \
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/cadb_install"
+          cmake --build "$RUNNER_TEMP/consumer_find_pkg/build" --parallel
+          "$RUNNER_TEMP/consumer_find_pkg/build/c_app"
+          "$RUNNER_TEMP/consumer_find_pkg/build/cxx_app"
+
+      - name: Verify add_subdirectory consumer
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/consumer_subdir"
+          cat > "$RUNNER_TEMP/consumer_subdir/CMakeLists.txt" <<EOF
+          cmake_minimum_required(VERSION 3.16)
+          project(cadb_subdir_consumer LANGUAGES C)
+          add_subdirectory("${GITHUB_WORKSPACE}" cadb_sub)
+          add_executable(subdir_app main.c)
+          target_link_libraries(subdir_app PRIVATE cadb::cadb)
+          EOF
+
+          cat > "$RUNNER_TEMP/consumer_subdir/main.c" <<'EOF'
+          #include <cadb/cadb.h>
+          #include <assert.h>
+          int main(void) {
+              assert(cadb_err_str(CADB_OK) != NULL);
+              return 0;
+          }
+          EOF
+
+          cmake -S "$RUNNER_TEMP/consumer_subdir" -B "$RUNNER_TEMP/consumer_subdir/build"
+          cmake --build "$RUNNER_TEMP/consumer_subdir/build" --parallel
+          "$RUNNER_TEMP/consumer_subdir/build/subdir_app"
