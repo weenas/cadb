@@ -1,7 +1,7 @@
 # cadb
 
 <p align="center">
-  <img src="branding/cadb-logo-light.svg" alt="cadb — C11 ADB client library" width="192">
+  <img src="web/branding/cadb-logo-dark.svg" alt="cadb — C11 ADB client library" width="192">
 </p>
 
 ## Embed ADB directly into your app.
