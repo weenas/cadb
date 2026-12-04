@@ -300,7 +300,9 @@ static cadb_err_t process_packet(mock_peer_t *peer, const uint8_t *frame,
             const char *cmd = peer->service + 9u;
             if (strlen(cmd) >= sizeof(peer->last_command))
                 return CADB_ERR_PROTOCOL;
-            strcpy(peer->last_command, cmd);
+            /* cmd points into peer->service, which shares this struct with
+               last_command; use overlap-safe copying for strict GCC builds. */
+            memmove(peer->last_command, cmd, strlen(cmd) + 1u);
             if (peer->fail_mode == 1u && strstr(cmd, "pm path") != NULL)
                 return CADB_OK;
             answer_shell(peer);
