@@ -1,5 +1,9 @@
 # cadb
 
+<p align="center">
+  <img src="branding/cadb-logo-light.svg" alt="cadb — C11 ADB client library" width="192">
+</p>
+
 ## Embed ADB directly into your app.
 
 A lightweight, dependency-free C11 library that connects directly to Android devices over ADB TCP — without bundling the `adb` executable or running a host ADB Server.
