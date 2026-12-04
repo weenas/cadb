@@ -15,6 +15,7 @@ extern "C" {
 #define CADB_APP_QUERY_MAX_LIMIT 4096u
 #define CADB_APP_METADATA_V1_MAX_PACKAGES 32u
 #define CADB_APP_METADATA_V1_LABEL_MAX_BYTES 4096u
+#define CADB_APP_METADATA_V1_VERSION_MAX_BYTES 4096u
 #define CADB_APP_METADATA_V1_ICON_SIZE 96u
 #define CADB_APP_METADATA_V1_ICON_MAX_BYTES (128u * 1024u)
 #define CADB_APP_METADATA_V1_QUERY_MAX_BYTES (4u * 1024u * 1024u)
@@ -62,10 +63,11 @@ typedef struct cadb_app_query {
 
 /**
  * One result from the versioned installed-app metadata query. `package_name`
- * is borrowed from the request. `display_name_utf8` and `icon_png` point to
- * temporary storage owned by cadb and are valid only until the callback
- * returns. Copy data that must outlive the callback. An unavailable field has
- * a false availability flag, NULL pointer, and zero length. `item_result`
+ * is borrowed from the request. All string and PNG pointers point to temporary
+ * storage owned by cadb and are valid only until the callback returns. Copy
+ * data that must outlive the callback. An unavailable field has a false
+ * availability flag, NULL pointer, and zero length. A present empty version
+ * name is available with length zero. `item_result`
  * reports a per-package metadata failure while allowing later results.
  */
 typedef struct cadb_app_metadata_v1 {
@@ -78,6 +80,19 @@ typedef struct cadb_app_metadata_v1 {
     size_t icon_png_length;
     bool icon_available;
     cadb_err_t item_result;
+    /* Appended metadata fields; the v1 task/callback prefix remains intact. */
+    const char *version_name_utf8;
+    size_t version_name_length;
+    bool version_name_available;
+    uint64_t app_bytes;
+    bool app_bytes_available;
+    uint64_t data_bytes;
+    bool data_bytes_available;
+    uint64_t cache_bytes;
+    bool cache_bytes_available;
+    const char *storage_volume_uuid_utf8;
+    size_t storage_volume_uuid_length;
+    bool storage_volume_available;
 } cadb_app_metadata_v1_t;
 
 /** Return CADB_OK to continue; any other error stops the task. */
@@ -136,17 +151,27 @@ CADB_API cadb_err_t cadb_task_query_apps(
     cadb_task_info_t *out_task);
 
 /**
- * Reads localized display names and 96x96 PNG icons for up to 32 explicit
- * package names. This is a separate, synchronous, cancellable task; it does
+ * Reads localized display names, version names, storage statistics and 96x96
+ * PNG icons for up to 32 explicit package names. This is a separate,
+ * synchronous, cancellable task; it does
  * not change `cadb_task_query_apps` or its ABI. The caller should run it away
  * from latency-sensitive UI work. Names use the device default locale. The
  * callback is invoked once per requested package in order, including when
- * either field is unavailable. The callback's string and PNG pointers are
+ * any field is unavailable. The callback's string and PNG pointers are
  * borrowed and expire when it returns. PNG is at most
  * CADB_APP_METADATA_V1_ICON_MAX_BYTES per item and the whole task returns no
- * more than CADB_APP_METADATA_V1_QUERY_MAX_BYTES of metadata. Empty fields
- * have false availability flags, NULL pointers and zero lengths. Package
- * filters continue to apply only to package names in `cadb_task_query_apps`.
+ * more than CADB_APP_METADATA_V1_QUERY_MAX_BYTES of metadata. Unavailable
+ * fields have false availability flags, NULL pointers and zero lengths.
+ * Package filters continue to apply only to package names in
+ * `cadb_task_query_apps`.
+ * `version_name_utf8` is the PackageManager versionName verbatim when present;
+ * a present empty name has its flag set and length zero.
+ * Storage values are unsigned 64-bit byte counts for user 0 and the volume
+ * identified by `storage_volume_uuid_utf8`; each availability flag is
+ * independent, and an available zero is distinct from an unavailable value.
+ * Total app usage is app_bytes + data_bytes (check overflow); cache_bytes is
+ * already included in data_bytes and must not be added again. Volume UUID
+ * bytes are borrowed until the callback returns.
  *
  * Requires a task runner configured with ADB and SYNC handles for the same
  * `cadb_t` session. A bounded Android-side helper is pushed to
