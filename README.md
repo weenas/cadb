@@ -31,7 +31,7 @@ flowchart LR
 
 Use cadb from **C/C++, Swift/Objective-C, Android JNI, Flutter/Dart FFI, React Native native modules, Rust, or Python**. The language examples include the required bridge/FFI layer; they are integration starting points, not zero-setup bindings.
 
-[Browse language samples](examples/languages/README.md) · [Quickstart](#quickstart-samples) · [Build and test](#building--testing)
+[Project website](https://cadb.weenas.com) · [Browse language samples](examples/languages/README.md) · [Quickstart](#quickstart-samples) · [Build and test](#building--testing)
 
 > **AI coding tools:** Read [AGENTS.md](AGENTS.md) for contribution guidance before making changes. This file points to the project documentation for API and integration details rather than duplicating it.
 
@@ -104,7 +104,8 @@ cadb/
 │       ├── react-native/        # JavaScript native-module call
 │       ├── rust/                # Rust FFI
 │       └── swift/               # Swift bridging header call
-└── tests/                      # CTest unit & protocol mock test suite
+├── tests/                      # CTest unit & protocol mock test suite
+└── web/                        # Static website, crawler rules, sitemap, and LLM index
 ```
 
 ## Building & Testing
