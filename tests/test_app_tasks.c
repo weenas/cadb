@@ -107,6 +107,10 @@ static size_t shell_stdout(mock_peer_t *peer, const char *cmd,
     static const char all[] =
         "package:com.example.tv versionCode:42\n"
         "package:com.android.tv versionCode:7\n";
+    static const char all_users[] =
+        "package:com.example.tv versionCode:42\n"
+        "package:com.android.tv versionCode:7\n"
+        "package:com.weenas.castbay.qa versionCode:11\n";
     static const char system[] = "package:com.android.tv\n";
     static const char enabled[] =
         "package:com.example.tv\npackage:com.android.tv\n";
@@ -135,15 +139,19 @@ static size_t shell_stdout(mock_peer_t *peer, const char *cmd,
         *out = (const uint8_t *)malformed;
         return sizeof(malformed) - 1u;
     }
-    if (strstr(cmd, "list packages -s") != NULL) {
+    if (strstr(cmd, "list packages") != NULL && strstr(cmd, " -s") != NULL) {
         *out = (const uint8_t *)system;
         return sizeof(system) - 1u;
     }
-    if (strstr(cmd, "list packages -e") != NULL) {
+    if (strstr(cmd, "list packages") != NULL && strstr(cmd, " -e") != NULL) {
         *out = (const uint8_t *)enabled;
         return sizeof(enabled) - 1u;
     }
     if (strstr(cmd, "list packages") != NULL) {
+        if (strstr(cmd, "--user 0") == NULL) {
+            *out = (const uint8_t *)all_users;
+            return sizeof(all_users) - 1u;
+        }
         *out = (const uint8_t *)all;
         return sizeof(all) - 1u;
     }
@@ -302,6 +310,7 @@ int main(void)
     assert(cadb_task_query_apps(runner, &query, apps, 8u, &count, &truncated,
                                 NULL, &task) == CADB_OK);
     assert(count == 2u && !truncated && task.kind == CADB_TASK_QUERY_APPS);
+    assert(strstr(peer.last_command, "--user 0") != NULL);
     assert(observer.calls >= 2u && observer.last_kind == CADB_TASK_QUERY_APPS &&
            observer.last_state == CADB_TASK_SUCCEEDED);
     assert(strcmp(apps[0].package_name, "com.example.tv") == 0);
