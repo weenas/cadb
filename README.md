@@ -29,6 +29,8 @@ Use cadb from **C/C++, Swift/Objective-C, Android JNI, Flutter/Dart FFI, React N
 
 [Browse language samples](examples/languages/README.md) · [Quickstart](#quickstart-samples) · [Build and test](#building--testing)
 
+> **AI coding tools:** Read [AGENTS.md](AGENTS.md) for contribution guidance before making changes. This file points to the project documentation for API and integration details rather than duplicating it.
+
 ## Core capabilities
 
 - **Direct ADB/TCP client**: 24-byte packet framing, CNXN negotiation, callback-based AUTH (at most `CADB_MAX_AUTH_ROUNDS` token challenges), optional STLS upgrade, and serialized streams.
