@@ -17,13 +17,16 @@ typedef void (*cadb_task_update_fn)(void *context,
 
 /**
  * Task runner configuration.
- * - adb, sync, and progress_context are borrowed and must outlive runner.
+ * - adb and progress_context are borrowed and must outlive runner.
+ * - sync is borrowed and may be NULL for shell-only tasks; APK installation
+ *   requires a non-NULL SYNC handle.
  * - Task operations execute synchronously and poll cancel during blocking steps.
  * - progress receives APK transfer updates associated with the install task ID.
  *   Callback errors abort transfer and are returned to the caller.
- * - update receives synchronous task-stage notifications (including transfer,
- *   install, cleanup, and the final result) using progress_context. It is an
- *   observer and its return path cannot alter task execution.
+ * - update receives synchronous task-stage notifications for APK install and
+ *   application-management tasks, including their final result, using
+ *   progress_context. It is an observer and its return path cannot alter task
+ *   execution.
  */
 typedef struct cadb_task_config {
     cadb_t *adb;

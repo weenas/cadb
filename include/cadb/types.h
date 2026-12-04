@@ -24,7 +24,8 @@ typedef enum cadb_err {
     CADB_ERR_INSTALL = 9,
     CADB_ERR_INTERNAL = 10,
     CADB_ERR_COMMAND_FAILED = 11,
-    CADB_ERR_BUSY = 12
+    CADB_ERR_BUSY = 12,
+    CADB_ERR_PERMISSION_DENIED = 13
 } cadb_err_t;
 
 typedef enum cadb_device_kind {
@@ -48,7 +49,11 @@ typedef enum cadb_task_kind {
     CADB_TASK_QUERY_DEVICE = 2,
     CADB_TASK_SEND_KEY = 3,
     CADB_TASK_SEND_TEXT = 4,
-    CADB_TASK_EXEC_COMMAND = 5
+    CADB_TASK_EXEC_COMMAND = 5,
+    CADB_TASK_QUERY_APPS = 6,
+    CADB_TASK_UNINSTALL_APP = 7,
+    CADB_TASK_ENABLE_APP = 8,
+    CADB_TASK_DISABLE_APP = 9
 } cadb_task_kind_t;
 
 typedef enum cadb_task_state {
@@ -64,7 +69,11 @@ typedef enum cadb_task_stage {
     CADB_TASK_STAGE_FILE_TRANSFER = 1,
     CADB_TASK_STAGE_INSTALL_COMMAND = 2,
     CADB_TASK_STAGE_CLEANUP = 3,
-    CADB_TASK_STAGE_COMPLETE = 4
+    CADB_TASK_STAGE_COMPLETE = 4,
+    CADB_TASK_STAGE_QUERY_APPS = 5,
+    CADB_TASK_STAGE_UNINSTALL_APP = 6,
+    CADB_TASK_STAGE_ENABLE_APP = 7,
+    CADB_TASK_STAGE_DISABLE_APP = 8
 } cadb_task_stage_t;
 
 typedef struct cadb_endpoint {
