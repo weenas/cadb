@@ -5,9 +5,12 @@
 
 #include <errno.h>
 #include <limits.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#include "cadb_app_metadata_helper_dex.h"
 
 struct cadb_task_runner {
     cadb_task_config_t config;
@@ -956,5 +959,570 @@ done:
                         err, task_id);
     report_task_update(runner, task_id, CADB_TASK_QUERY_APPS, final_task.stage,
                        final_task.state, err, CADB_OK);
+    return err;
+}
+
+#define CADB_METADATA_PATHS_PER_PACKAGE 16u
+#define CADB_METADATA_PATH_CAPACITY 512u
+#define CADB_METADATA_PATH_OUTPUT_CAPACITY (64u * 1024u)
+#define CADB_METADATA_COMMAND_CAPACITY (64u * 1024u)
+#define CADB_METADATA_HELPER_PATH_CAPACITY 96u
+#define CADB_METADATA_HELPER_OUTPUT_CAPACITY \
+    (CADB_APP_METADATA_V1_QUERY_MAX_BYTES + 64u * 1024u)
+
+typedef struct metadata_path_set {
+    char values[CADB_METADATA_PATHS_PER_PACKAGE]
+               [CADB_METADATA_PATH_CAPACITY];
+    size_t count;
+    cadb_err_t item_result;
+} metadata_path_set_t;
+
+typedef struct metadata_decoded_item {
+    char label[CADB_APP_METADATA_V1_LABEL_MAX_BYTES + 1u];
+    size_t label_length;
+    size_t png_offset;
+    size_t png_length;
+    cadb_err_t item_result;
+    bool label_available;
+    bool icon_available;
+} metadata_decoded_item_t;
+
+static bool metadata_utf8_valid(const uint8_t *text, size_t length)
+{
+    size_t i = 0u;
+    while (i < length) {
+        uint8_t c = text[i++];
+        uint32_t value;
+        size_t extra;
+        if (c == 0u) return false;
+        if (c < 0x80u) continue;
+        if (c >= 0xc2u && c <= 0xdfu) {
+            value = (uint32_t)(c & 0x1fu); extra = 1u;
+        } else if (c >= 0xe0u && c <= 0xefu) {
+            value = (uint32_t)(c & 0x0fu); extra = 2u;
+        } else if (c >= 0xf0u && c <= 0xf4u) {
+            value = (uint32_t)(c & 0x07u); extra = 3u;
+        } else {
+            return false;
+        }
+        if (extra > length - i) return false;
+        for (size_t j = 0u; j < extra; ++j) {
+            uint8_t next = text[i++];
+            if ((next & 0xc0u) != 0x80u) return false;
+            value = (value << 6u) | (uint32_t)(next & 0x3fu);
+        }
+        if ((extra == 1u && value < 0x80u) ||
+            (extra == 2u && value < 0x800u) ||
+            (extra == 3u && value < 0x10000u) || value > 0x10ffffu ||
+            (value >= 0xd800u && value <= 0xdfffu)) return false;
+    }
+    return true;
+}
+
+static bool metadata_safe_apk_path(const char *path)
+{
+    static const char *const roots[] = {
+        "/data/app/", "/system/app/", "/system/priv-app/",
+        "/system_ext/app/", "/system_ext/priv-app/", "/product/app/",
+        "/product/priv-app/", "/product/overlay/", "/vendor/app/",
+        "/vendor/priv-app/", "/odm/app/", "/odm/priv-app/",
+        "/oem/app/", "/oem/priv-app/", "/system/product/app/",
+        "/system/product/priv-app/", "/system/vendor/app/",
+        "/system/vendor/priv-app/", "/apex/"
+    };
+    size_t length;
+    bool root_ok = false;
+    if (path == NULL) return false;
+    length = strlen(path);
+    if (length < 9u || length >= CADB_METADATA_PATH_CAPACITY ||
+        strcmp(path + length - 4u, ".apk") != 0 || strstr(path, "..") != NULL)
+        return false;
+    for (size_t i = 0u; i < sizeof(roots) / sizeof(roots[0]); ++i) {
+        size_t root_length = strlen(roots[i]);
+        if (strncmp(path, roots[i], root_length) == 0) {
+            root_ok = true;
+            break;
+        }
+    }
+    if (!root_ok) return false;
+    for (size_t i = 1u; i < length; ++i) {
+        unsigned char c = (unsigned char)path[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9') || c == '/' || c == '_' || c == '-' ||
+              c == '.' || c == '~' || c == '=' || c == '+')) return false;
+    }
+    return true;
+}
+
+static bool metadata_find_bytes(const uint8_t *data, size_t length,
+                                const char *needle, size_t from,
+                                size_t *out_position)
+{
+    size_t needle_length = strlen(needle);
+    if (needle_length == 0u || from > length || needle_length > length - from)
+        return false;
+    for (size_t i = from; i <= length - needle_length; ++i) {
+        if (memcmp(data + i, needle, needle_length) == 0) {
+            *out_position = i;
+            return true;
+        }
+    }
+    return false;
+}
+
+static cadb_err_t metadata_read_paths(cadb_task_runner_t *runner,
+                                      const cadb_app_metadata_query_v1_t *query,
+                                      metadata_path_set_t *sets,
+                                      const cadb_cancel_t *cancel)
+{
+    char command[CADB_METADATA_PATH_OUTPUT_CAPACITY];
+    uint8_t *output = malloc(CADB_METADATA_PATH_OUTPUT_CAPACITY);
+    size_t used = 0u;
+    cadb_shell_v2_result_t result = {0};
+    cadb_err_t err = CADB_OK;
+    if (output == NULL) return CADB_ERR_NO_MEMORY;
+    command[0] = '\0';
+    for (size_t i = 0u; i < query->package_count; ++i) {
+        int n = snprintf(command + used, sizeof(command) - used,
+                         "printf '\\nCADB_APP_META_%02u\\n'; pm path %s;",
+                         (unsigned int)i, query->package_names[i]);
+        if (n < 0 || (size_t)n >= sizeof(command) - used) {
+            err = CADB_ERR_INVALID_ARGUMENT;
+            goto done;
+        }
+        used += (size_t)n;
+    }
+    err = cadb_exec_shell_v2(runner->config.adb, command, output,
+                             CADB_METADATA_PATH_OUTPUT_CAPACITY, NULL, 0u,
+                             &result, cancel);
+    if (err != CADB_OK) goto done;
+    if (result.stdout_truncated || result.exit_code < 0) {
+        err = CADB_ERR_PROTOCOL;
+        goto done;
+    }
+    for (size_t i = 0u; i < query->package_count; ++i) {
+        char marker[32];
+        size_t marker_at, next_marker_at, body_start, body_end;
+        int n = snprintf(marker, sizeof(marker), "CADB_APP_META_%02u",
+                         (unsigned int)i);
+        if (n <= 0 || (size_t)n >= sizeof(marker) ||
+            !metadata_find_bytes(output, result.stdout_length, marker, 0u,
+                                 &marker_at)) {
+            sets[i].item_result = CADB_ERR_PROTOCOL;
+            continue;
+        }
+        body_start = marker_at + (size_t)n;
+        while (body_start < result.stdout_length &&
+               output[body_start] != '\n' && output[body_start] != '\r')
+            ++body_start;
+        while (body_start < result.stdout_length &&
+               (output[body_start] == '\n' || output[body_start] == '\r'))
+            ++body_start;
+        body_end = result.stdout_length;
+        if (i + 1u < query->package_count &&
+            metadata_find_bytes(output, result.stdout_length,
+                                "CADB_APP_META_", body_start,
+                                &next_marker_at)) body_end = next_marker_at;
+        while (body_start < body_end) {
+            size_t line_end = body_start;
+            while (line_end < body_end && output[line_end] != '\n' &&
+                   output[line_end] != '\r') ++line_end;
+            if (line_end - body_start > 8u &&
+                memcmp(output + body_start, "package:", 8u) == 0) {
+                size_t path_length = line_end - body_start - 8u;
+                char path[CADB_METADATA_PATH_CAPACITY];
+                if (path_length >= sizeof(path) ||
+                    sets[i].count >= CADB_METADATA_PATHS_PER_PACKAGE) {
+                    sets[i].item_result = CADB_ERR_PROTOCOL;
+                    sets[i].count = 0u;
+                    break;
+                }
+                memcpy(path, output + body_start + 8u, path_length);
+                path[path_length] = '\0';
+                if (!metadata_safe_apk_path(path)) {
+                    sets[i].item_result = CADB_ERR_PROTOCOL;
+                    sets[i].count = 0u;
+                    break;
+                }
+                memcpy(sets[i].values[sets[i].count++], path, path_length + 1u);
+            }
+            body_start = line_end;
+            while (body_start < body_end &&
+                   (output[body_start] == '\n' || output[body_start] == '\r'))
+                ++body_start;
+        }
+        if (sets[i].count == 0u && sets[i].item_result == CADB_OK)
+            sets[i].item_result = CADB_ERR_COMMAND_FAILED;
+    }
+done:
+    free(output);
+    return err;
+}
+
+static bool metadata_append(char *buffer, size_t capacity, size_t *used,
+                            const char *format, ...)
+{
+    va_list args;
+    int n;
+    if (*used >= capacity) return false;
+    va_start(args, format);
+    n = vsnprintf(buffer + *used, capacity - *used, format, args);
+    va_end(args);
+    if (n < 0 || (size_t)n >= capacity - *used) return false;
+    *used += (size_t)n;
+    return true;
+}
+
+static uint32_t metadata_read_be32(const uint8_t *data)
+{
+    return ((uint32_t)data[0] << 24u) | ((uint32_t)data[1] << 16u) |
+           ((uint32_t)data[2] << 8u) | (uint32_t)data[3];
+}
+
+static bool metadata_read_field(const uint8_t *data, size_t length,
+                                size_t *offset, const uint8_t **field,
+                                size_t *field_length)
+{
+    uint32_t n;
+    if (*offset > length || length - *offset < 4u) return false;
+    n = metadata_read_be32(data + *offset);
+    *offset += 4u;
+    if ((size_t)n > length - *offset) return false;
+    *field = data + *offset;
+    *field_length = (size_t)n;
+    *offset += (size_t)n;
+    return true;
+}
+
+static uint32_t metadata_crc32(const uint8_t *data, size_t length)
+{
+    uint32_t crc = 0xffffffffu;
+    for (size_t i = 0u; i < length; ++i) {
+        crc ^= data[i];
+        for (unsigned int bit = 0u; bit < 8u; ++bit)
+            crc = (crc >> 1u) ^ (0xedb88320u & (0u - (crc & 1u)));
+    }
+    return ~crc;
+}
+
+static bool metadata_png_valid(const uint8_t *png, size_t length)
+{
+    static const uint8_t signature[8] =
+        {0x89u, 'P', 'N', 'G', 0x0du, 0x0au, 0x1au, 0x0au};
+    size_t offset = sizeof(signature);
+    bool saw_header = false, saw_data = false, saw_end = false;
+    if (length < sizeof(signature) ||
+        memcmp(png, signature, sizeof(signature)) != 0) return false;
+    while (offset <= length && length - offset >= 12u) {
+        uint32_t chunk_length = metadata_read_be32(png + offset);
+        size_t full_length;
+        const uint8_t *type = png + offset + 4u;
+        if ((size_t)chunk_length > length - offset - 12u) return false;
+        full_length = (size_t)chunk_length + 12u;
+        if (metadata_crc32(type, (size_t)chunk_length + 4u) !=
+            metadata_read_be32(png + offset + 8u + chunk_length)) return false;
+        if (!saw_header) {
+            if (memcmp(type, "IHDR", 4u) != 0 || chunk_length != 13u ||
+                metadata_read_be32(png + offset + 8u) !=
+                    CADB_APP_METADATA_V1_ICON_SIZE ||
+                metadata_read_be32(png + offset + 12u) !=
+                    CADB_APP_METADATA_V1_ICON_SIZE) return false;
+            saw_header = true;
+        } else if (memcmp(type, "IHDR", 4u) == 0) {
+            return false;
+        }
+        if (memcmp(type, "IDAT", 4u) == 0) saw_data = true;
+        if (memcmp(type, "IEND", 4u) == 0) {
+            if (chunk_length != 0u || offset + full_length != length)
+                return false;
+            saw_end = true;
+            break;
+        }
+        offset += full_length;
+    }
+    return saw_header && saw_data && saw_end;
+}
+
+static cadb_err_t metadata_decode(const uint8_t *output, size_t length,
+                                  const char *const *packages, size_t count,
+                                  metadata_decoded_item_t *items)
+{
+    static const uint8_t magic[4] = {'C', 'M', 'P', '3'};
+    size_t offset = 0u;
+    size_t metadata_bytes = 0u;
+    if (length < 8u || memcmp(output, magic, sizeof(magic)) != 0 ||
+        metadata_read_be32(output + 4u) != count) return CADB_ERR_PROTOCOL;
+    offset = 8u;
+    for (size_t i = 0u; i < count; ++i) {
+        uint32_t status;
+        const uint8_t *locale, *package, *label, *icon_type, *png;
+        size_t locale_length, package_length, label_length, icon_type_length;
+        size_t png_length;
+        bool label_available, icon_available;
+        if (length - offset < 4u) return CADB_ERR_PROTOCOL;
+        status = metadata_read_be32(output + offset); offset += 4u;
+        if (!metadata_read_field(output, length, &offset, &locale,
+                                 &locale_length) ||
+            !metadata_read_field(output, length, &offset, &package,
+                                 &package_length) ||
+            length - offset < 1u) return CADB_ERR_PROTOCOL;
+        (void)locale; (void)locale_length;
+        if (package_length != strlen(packages[i]) ||
+            memcmp(package, packages[i], package_length) != 0)
+            return CADB_ERR_PROTOCOL;
+        label_available = output[offset++] != 0u;
+        if (!metadata_read_field(output, length, &offset, &label,
+                                 &label_length) ||
+            !metadata_read_field(output, length, &offset, &icon_type,
+                                 &icon_type_length) ||
+            length - offset < 1u) return CADB_ERR_PROTOCOL;
+        (void)icon_type; (void)icon_type_length;
+        icon_available = output[offset++] != 0u;
+        if (!metadata_read_field(output, length, &offset, &png, &png_length))
+            return CADB_ERR_PROTOCOL;
+        items[i].item_result = status == 0u ? CADB_OK : CADB_ERR_PROTOCOL;
+        if (label_available && label_length > 0u &&
+            label_length <= CADB_APP_METADATA_V1_LABEL_MAX_BYTES &&
+            metadata_utf8_valid(label, label_length)) {
+            memcpy(items[i].label, label, label_length);
+            items[i].label[label_length] = '\0';
+            items[i].label_length = label_length;
+            items[i].label_available = true;
+        }
+        if (icon_available && png_length > 0u &&
+            png_length <= CADB_APP_METADATA_V1_ICON_MAX_BYTES &&
+            metadata_png_valid(png, png_length)) {
+            items[i].png_offset = (size_t)(png - output);
+            items[i].png_length = png_length;
+            items[i].icon_available = true;
+        }
+        {
+            size_t item_bytes = items[i].label_available
+                                    ? items[i].label_length : 0u;
+            if (items[i].icon_available)
+                item_bytes += items[i].png_length;
+            if (item_bytes > CADB_APP_METADATA_V1_QUERY_MAX_BYTES -
+                                metadata_bytes)
+                return CADB_ERR_PROTOCOL;
+            metadata_bytes += item_bytes;
+        }
+    }
+    return offset == length ? CADB_OK : CADB_ERR_PROTOCOL;
+}
+
+static cadb_err_t metadata_invoke_helper(
+    cadb_task_runner_t *runner, const char *helper_path,
+    const cadb_app_metadata_query_v1_t *query, metadata_path_set_t *sets,
+    size_t *indices, size_t count, uint8_t *output, size_t output_capacity,
+    size_t *out_length, const cadb_cancel_t *cancel)
+{
+    char *command = malloc(CADB_METADATA_COMMAND_CAPACITY);
+    size_t used = 0u;
+    cadb_shell_v2_result_t result = {0};
+    cadb_err_t err;
+    if (command == NULL) return CADB_ERR_NO_MEMORY;
+    if (!metadata_append(command, CADB_METADATA_COMMAND_CAPACITY, &used,
+                         "CLASSPATH=%s app_process /system/bin "
+                         "com.cadb.probe.BatchMain %zu", helper_path, count)) {
+        free(command);
+        return CADB_ERR_INVALID_ARGUMENT;
+    }
+    for (size_t j = 0u; j < count; ++j) {
+        size_t i = indices[j];
+        if (!metadata_append(command, CADB_METADATA_COMMAND_CAPACITY, &used,
+                             " %s %zu", query->package_names[i],
+                             sets[i].count)) {
+            free(command);
+            return CADB_ERR_INVALID_ARGUMENT;
+        }
+        for (size_t p = 0u; p < sets[i].count; ++p) {
+            if (!metadata_append(command, CADB_METADATA_COMMAND_CAPACITY,
+                                 &used, " %s", sets[i].values[p])) {
+                free(command);
+                return CADB_ERR_INVALID_ARGUMENT;
+            }
+        }
+    }
+    err = cadb_exec_shell_v2(runner->config.adb, command, output,
+                             output_capacity, NULL, 0u, &result, cancel);
+    free(command);
+    if (err != CADB_OK) return err;
+    if (result.exit_code < 0 || result.stdout_truncated ||
+        result.stdout_total_bytes > output_capacity)
+        return CADB_ERR_PROTOCOL;
+    if (result.exit_code != 0) return CADB_ERR_COMMAND_FAILED;
+    *out_length = result.stdout_length;
+    return CADB_OK;
+}
+
+cadb_err_t cadb_task_query_app_metadata_v1(
+    cadb_task_runner_t *runner, const cadb_app_metadata_query_v1_t *query,
+    const cadb_cancel_t *cancel, cadb_task_info_t *out_task)
+{
+    metadata_path_set_t *sets = NULL;
+    metadata_decoded_item_t *items = NULL;
+    size_t *indices = NULL;
+    uint8_t *helper_output = NULL;
+    size_t helper_output_length = 0u;
+    size_t helper_count = 0u;
+    char helper_path[CADB_METADATA_HELPER_PATH_CAPACITY];
+    cadb_task_stage_t stage = CADB_TASK_STAGE_READ_APP_METADATA;
+    cadb_err_t err = CADB_OK;
+    cadb_err_t cleanup_err = CADB_OK;
+    bool helper_pushed = false;
+    bool cleanup_attempted = false;
+    uint64_t task_id = runner != NULL ? runner->next_id++ : 0u;
+
+    if (runner == NULL || query == NULL || out_task == NULL ||
+        query->callback == NULL ||
+        query->package_names == NULL || query->package_count == 0u ||
+        query->package_count > CADB_APP_METADATA_V1_MAX_PACKAGES ||
+        runner->config.adb == NULL || runner->config.sync == NULL ||
+        !cadb_sync_uses_adb(runner->config.sync, runner->config.adb)) {
+        err = CADB_ERR_INVALID_ARGUMENT;
+        goto done;
+    }
+    for (size_t i = 0u; i < query->package_count; ++i) {
+        if (!valid_package_name(query->package_names[i])) {
+            err = CADB_ERR_INVALID_ARGUMENT;
+            goto done;
+        }
+    }
+    if (cadb_cancel_is_triggered(cancel)) {
+        err = CADB_ERR_CANCELLED;
+        goto done;
+    }
+    sets = calloc(query->package_count, sizeof(*sets));
+    items = calloc(query->package_count, sizeof(*items));
+    indices = calloc(query->package_count, sizeof(*indices));
+    if (sets == NULL || items == NULL || indices == NULL) {
+        err = CADB_ERR_NO_MEMORY;
+        goto done;
+    }
+    report_task_update(runner, task_id, CADB_TASK_QUERY_APP_METADATA_V1,
+                       CADB_TASK_STAGE_READ_APP_METADATA, CADB_TASK_RUNNING,
+                       CADB_OK, CADB_OK);
+    err = metadata_read_paths(runner, query, sets, cancel);
+    if (err != CADB_OK) goto done;
+    for (size_t i = 0u; i < query->package_count; ++i) {
+        if (sets[i].count > 0u && sets[i].item_result == CADB_OK)
+            indices[helper_count++] = i;
+        else
+            items[i].item_result = sets[i].item_result;
+    }
+    if (helper_count > 0u) {
+        int n = snprintf(helper_path, sizeof(helper_path),
+                         "/data/local/tmp/cadb_meta_%llx_%llu.dex",
+                         (unsigned long long)(uintptr_t)runner,
+                         (unsigned long long)task_id);
+        if (n <= 0 || (size_t)n >= sizeof(helper_path)) {
+            err = CADB_ERR_INTERNAL;
+            goto done;
+        }
+        stage = CADB_TASK_STAGE_DEPLOY_METADATA_HELPER;
+        report_task_update(runner, task_id, CADB_TASK_QUERY_APP_METADATA_V1,
+                           stage, CADB_TASK_RUNNING, CADB_OK, CADB_OK);
+        err = cadb_sync_push_bytes(runner->config.sync,
+                                   cadb_app_metadata_helper_dex,
+                                   CADB_APP_METADATA_HELPER_DEX_SIZE,
+                                   helper_path, 0644u, cancel,
+                                   &cleanup_err, &cleanup_attempted);
+        if (err != CADB_OK) goto done;
+        helper_pushed = true;
+        helper_output = malloc(CADB_METADATA_HELPER_OUTPUT_CAPACITY);
+        if (helper_output == NULL) {
+            err = CADB_ERR_NO_MEMORY;
+            goto cleanup;
+        }
+        stage = CADB_TASK_STAGE_READ_APP_METADATA;
+        report_task_update(runner, task_id, CADB_TASK_QUERY_APP_METADATA_V1,
+                           stage, CADB_TASK_RUNNING, CADB_OK, CADB_OK);
+        err = metadata_invoke_helper(
+            runner, helper_path, query, sets, indices, helper_count,
+            helper_output, CADB_METADATA_HELPER_OUTPUT_CAPACITY,
+            &helper_output_length, cancel);
+        if (err != CADB_OK) goto cleanup;
+        {
+            const char *helper_packages[CADB_APP_METADATA_V1_MAX_PACKAGES];
+            metadata_decoded_item_t helper_items[CADB_APP_METADATA_V1_MAX_PACKAGES];
+            memset(helper_items, 0, sizeof(helper_items));
+            for (size_t j = 0u; j < helper_count; ++j)
+                helper_packages[j] = query->package_names[indices[j]];
+            err = metadata_decode(helper_output, helper_output_length,
+                                  helper_packages, helper_count, helper_items);
+            if (err != CADB_OK) goto cleanup;
+            for (size_t j = 0u; j < helper_count; ++j)
+                items[indices[j]] = helper_items[j];
+        }
+cleanup:
+        stage = CADB_TASK_STAGE_CLEANUP;
+        report_task_update(runner, task_id, CADB_TASK_QUERY_APP_METADATA_V1,
+                           stage, CADB_TASK_RUNNING, err, CADB_OK);
+        cleanup_attempted = true;
+        cleanup_err = cadb_sync_remove_remote(runner->config.sync,
+                                              helper_path, NULL);
+        helper_pushed = false;
+        if (err == CADB_OK) {
+            stage = CADB_TASK_STAGE_READ_APP_METADATA;
+            report_task_update(runner, task_id,
+                               CADB_TASK_QUERY_APP_METADATA_V1, stage,
+                               CADB_TASK_RUNNING, CADB_OK, cleanup_err);
+        }
+    }
+    if (err == CADB_OK) {
+        for (size_t i = 0u; i < query->package_count; ++i) {
+            cadb_app_metadata_v1_t item;
+            if (cadb_cancel_is_triggered(cancel)) {
+                err = CADB_ERR_CANCELLED;
+                break;
+            }
+            memset(&item, 0, sizeof(item));
+            item.task_id = task_id;
+            item.package_name = query->package_names[i];
+            item.item_result = items[i].item_result;
+            if (items[i].label_available) {
+                item.display_name_utf8 = items[i].label;
+                item.display_name_length = items[i].label_length;
+                item.display_name_available = true;
+            }
+            if (items[i].icon_available) {
+                item.icon_png = helper_output + items[i].png_offset;
+                item.icon_png_length = items[i].png_length;
+                item.icon_available = true;
+            }
+            err = query->callback(query->callback_context, &item);
+            if (err != CADB_OK) break;
+        }
+    }
+done:
+    if (helper_pushed) {
+        cadb_err_t final_cleanup = cadb_sync_remove_remote(
+            runner->config.sync, helper_path, NULL);
+        cleanup_attempted = true;
+        if (cleanup_err == CADB_OK) cleanup_err = final_cleanup;
+        if (err == CADB_OK && final_cleanup != CADB_OK) err = final_cleanup;
+    }
+    if (err == CADB_OK && cleanup_attempted && cleanup_err != CADB_OK) {
+        err = cleanup_err;
+        stage = CADB_TASK_STAGE_CLEANUP;
+    }
+    free(helper_output);
+    free(indices);
+    free(items);
+    free(sets);
+    if (runner != NULL) {
+        cadb_task_info_t final_task;
+        finish_task_with_id(&final_task, CADB_TASK_QUERY_APP_METADATA_V1,
+                            err == CADB_OK ? CADB_TASK_STAGE_COMPLETE : stage,
+                            err, task_id);
+        final_task.cleanup_result = cleanup_err;
+        if (out_task != NULL) *out_task = final_task;
+        report_task_update(runner, task_id, CADB_TASK_QUERY_APP_METADATA_V1,
+                           final_task.stage, final_task.state, err,
+                           cleanup_err);
+    } else if (out_task != NULL) {
+        finish_task_with_id(out_task, CADB_TASK_QUERY_APP_METADATA_V1,
+                            stage, err, task_id);
+    }
     return err;
 }
