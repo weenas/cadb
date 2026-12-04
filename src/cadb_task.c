@@ -722,10 +722,9 @@ static cadb_err_t run_app_mutation(cadb_task_runner_t *runner,
     report_task_update(runner, task_id, kind, stage, CADB_TASK_RUNNING,
                        CADB_OK, CADB_OK);
     if (!request->allow_system_apps) {
-        err = get_package_listing(runner, "pm list packages -s", system_packages,
-                                  sizeof(system_packages), &system_length,
-                                  &system_truncated,
-                                  cancel);
+        err = get_package_listing(
+            runner, "pm list packages --user 0 -s", system_packages,
+            sizeof(system_packages), &system_length, &system_truncated, cancel);
         if (err != CADB_OK) {
             goto done;
         }
@@ -863,19 +862,19 @@ cadb_err_t cadb_task_query_apps(
                                      : query->max_results;
     report_task_update(runner, task_id, CADB_TASK_QUERY_APPS, stage,
                        CADB_TASK_RUNNING, CADB_OK, CADB_OK);
-    err = get_package_listing(runner, "pm list packages --show-versioncode",
+    err = get_package_listing(runner,
+                              "pm list packages --user 0 --show-versioncode",
                               listing, sizeof(listing), &listing_length,
                               &listing_capture_truncated, cancel);
     if (err == CADB_ERR_COMMAND_FAILED) {
-        err = get_package_listing(runner, "pm list packages", listing,
+        err = get_package_listing(runner, "pm list packages --user 0", listing,
                                   sizeof(listing), &listing_length,
                                   &listing_capture_truncated, cancel);
     }
     if (err != CADB_OK) goto done;
-    err = get_package_listing(runner, "pm list packages -s", system_listing,
-                              sizeof(system_listing), &system_length,
-                              &capture_truncated,
-                              cancel);
+    err = get_package_listing(
+        runner, "pm list packages --user 0 -s", system_listing,
+        sizeof(system_listing), &system_length, &capture_truncated, cancel);
     if (err != CADB_OK) goto done;
     if (capture_truncated) {
         err = CADB_ERR_PROTOCOL;
@@ -886,10 +885,9 @@ cadb_err_t cadb_task_query_apps(
         err = CADB_ERR_PROTOCOL;
         goto done;
     }
-    err = get_package_listing(runner, "pm list packages -e", enabled_listing,
-                              sizeof(enabled_listing), &enabled_length,
-                              &capture_truncated,
-                              cancel);
+    err = get_package_listing(
+        runner, "pm list packages --user 0 -e", enabled_listing,
+        sizeof(enabled_listing), &enabled_length, &capture_truncated, cancel);
     if (err != CADB_OK) goto done;
     if (capture_truncated) {
         err = CADB_ERR_PROTOCOL;
