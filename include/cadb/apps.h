@@ -13,6 +13,11 @@ extern "C" {
 #define CADB_APP_VERSION_NAME_CAPACITY 128u
 #define CADB_APP_QUERY_DEFAULT_LIMIT 256u
 #define CADB_APP_QUERY_MAX_LIMIT 4096u
+#define CADB_APP_METADATA_V1_MAX_PACKAGES 32u
+#define CADB_APP_METADATA_V1_LABEL_MAX_BYTES 4096u
+#define CADB_APP_METADATA_V1_ICON_SIZE 96u
+#define CADB_APP_METADATA_V1_ICON_MAX_BYTES (128u * 1024u)
+#define CADB_APP_METADATA_V1_QUERY_MAX_BYTES (4u * 1024u * 1024u)
 
 typedef enum cadb_app_system_filter {
     CADB_APP_FILTER_ALL = 0,
@@ -56,6 +61,38 @@ typedef struct cadb_app_query {
 } cadb_app_query_t;
 
 /**
+ * One result from the versioned installed-app metadata query. `package_name`
+ * is borrowed from the request. `display_name_utf8` and `icon_png` point to
+ * temporary storage owned by cadb and are valid only until the callback
+ * returns. Copy data that must outlive the callback. An unavailable field has
+ * a false availability flag, NULL pointer, and zero length. `item_result`
+ * reports a per-package metadata failure while allowing later results.
+ */
+typedef struct cadb_app_metadata_v1 {
+    uint64_t task_id;
+    const char *package_name;
+    const char *display_name_utf8;
+    size_t display_name_length;
+    bool display_name_available;
+    const uint8_t *icon_png;
+    size_t icon_png_length;
+    bool icon_available;
+    cadb_err_t item_result;
+} cadb_app_metadata_v1_t;
+
+/** Return CADB_OK to continue; any other error stops the task. */
+typedef cadb_err_t (*cadb_app_metadata_v1_fn)(
+    void *context, const cadb_app_metadata_v1_t *metadata);
+
+/** Version 1 request. Package names are borrowed for the synchronous call. */
+typedef struct cadb_app_metadata_query_v1 {
+    const char *const *package_names;
+    size_t package_count;
+    cadb_app_metadata_v1_fn callback;
+    void *callback_context;
+} cadb_app_metadata_query_v1_t;
+
+/**
  * Common request for an application mutation.
  * System applications are refused unless allow_system_apps is true. Since the
  * stock shell cannot reliably distinguish critical from non-critical system
@@ -97,6 +134,32 @@ CADB_API cadb_err_t cadb_task_query_apps(
     cadb_app_info_t *apps, size_t apps_capacity, size_t *out_count,
     bool *out_truncated, const cadb_cancel_t *cancel,
     cadb_task_info_t *out_task);
+
+/**
+ * Reads localized display names and 96x96 PNG icons for up to 32 explicit
+ * package names. This is a separate, synchronous, cancellable task; it does
+ * not change `cadb_task_query_apps` or its ABI. The caller should run it away
+ * from latency-sensitive UI work. Names use the device default locale. The
+ * callback is invoked once per requested package in order, including when
+ * either field is unavailable. The callback's string and PNG pointers are
+ * borrowed and expire when it returns. PNG is at most
+ * CADB_APP_METADATA_V1_ICON_MAX_BYTES per item and the whole task returns no
+ * more than CADB_APP_METADATA_V1_QUERY_MAX_BYTES of metadata. Empty fields
+ * have false availability flags, NULL pointers and zero lengths. Package
+ * filters continue to apply only to package names in `cadb_task_query_apps`.
+ *
+ * Requires a task runner configured with ADB and SYNC handles for the same
+ * `cadb_t` session. A bounded Android-side helper is pushed to
+ * `/data/local/tmp` and removed before return;
+ * `out_task` is required so task ID, terminal state, and cleanup status are
+ * always observable. A cleanup failure is reported in
+ * `out_task->cleanup_result`. The helper uses Android framework resource APIs
+ * that are not public/stable across all OEMs
+ * or releases. The underlying ADB timeout and cancellation token apply.
+ */
+CADB_API cadb_err_t cadb_task_query_app_metadata_v1(
+    cadb_task_runner_t *runner, const cadb_app_metadata_query_v1_t *query,
+    const cadb_cancel_t *cancel, cadb_task_info_t *out_task);
 
 /**
  * Uninstalls a package for user 0, preserving device-side output on command

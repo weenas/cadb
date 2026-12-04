@@ -109,6 +109,13 @@ value; older package-manager implementations fall back to a plain package
 listing. The system-app and enabled flags come from Package Manager's `-s` and
 `-e` filters. Fields are valid only when their `CADB_APP_FIELD_*` bit is set.
 
+For device-localized application labels and PNG icons, use the additive,
+versioned `cadb_task_query_app_metadata_v1` task after obtaining package names.
+It leaves `cadb_task_query_apps` and its ABI unchanged, returns fields through
+a callback with explicit availability flags, and uses bounded temporary helper
+deployment. Its ownership, limits, compatibility caveats, and example are
+documented in [Installed app display names and icons](docs/app-metadata.md).
+
 By default, uninstall/enable/disable first check the system-package listing and
 refuse a package identified as a system app with
 `CADB_ERR_PERMISSION_DENIED`. If this check fails or its output is incomplete,

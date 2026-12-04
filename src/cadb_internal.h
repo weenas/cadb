@@ -33,6 +33,11 @@ cadb_err_t cadb_sync_push_file_with_progress_ex(
     uint32_t mode, cadb_progress_fn extra_progress,
     void *extra_progress_context, const cadb_cancel_t *cancel,
     cadb_err_t *out_cleanup_result, bool *out_cleanup_attempted);
+cadb_err_t cadb_sync_push_bytes(
+    cadb_sync_t *sync, const uint8_t *data, size_t length,
+    const char *remote_path, uint32_t mode, const cadb_cancel_t *cancel,
+    cadb_err_t *out_cleanup_result, bool *out_cleanup_attempted);
+bool cadb_sync_uses_adb(const cadb_sync_t *sync, const cadb_t *adb);
 
 #if defined(CADB_WITH_POSIX_NET)
 const cadb_net_ops_t *cadb_net_posix_ops(void);
