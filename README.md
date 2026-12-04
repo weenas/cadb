@@ -26,7 +26,7 @@ flowchart LR
 
 - **No host ADB stack to ship or supervise** — link the C library into your app and connect directly to the device's ADB TCP endpoint.
 - **Keep security in your app** — ADB signing is provided through callbacks; TLS can use a platform transport. Private keys and trust policy stay with the host application.
-- **Build complete device workflows** — Shell v2, progress-reporting SYNC push, APK install, device queries, key events, and text input are available through one C ABI.
+- **Build complete device workflows** — Shell v2, progress-reporting SYNC push, APK install, installed-app queries, app uninstall/enable/disable, device queries, key events, and text input are available through one C ABI.
 - **Own timeouts and cancellation** — network operations accept timeouts and a thread-safe cancellation token; transports are injectable for platform integration and tests.
 
 Use cadb from **C/C++, Swift/Objective-C, Android JNI, Flutter/Dart FFI, React Native native modules, Rust, or Python**. The language examples include the required bridge/FFI layer; they are integration starting points, not zero-setup bindings.
@@ -63,6 +63,80 @@ To keep the library small, auditable, and MIT-pure, `cadb` intentionally exclude
 | A second stream is opened while one is active | Returns `CADB_ERR_BUSY`; close the active stream before opening another. Session calls must be serialized by the caller. |
 | USB, host-side ADB server, SYNC pull/stat/list, or a built-in Windows socket backend | These operations have no public entry point in this version, so cannot be invoked and do not return a runtime error. If a later API exposes one while its backend remains unavailable, it will return `CADB_ERR_NOT_SUPPORTED`. |
 
+## Remote Android App Management
+
+`include/cadb/apps.h` adds task-based APIs for listing apps installed for
+Android's primary user (user 0), uninstalling a package for that user, and
+enabling or disabling a package. These commands use ADB shell through cadb;
+they do not implement a second ADB protocol. The task runner can be created
+with only an ADB handle for these shell-only operations. Existing APK install
+still requires a SYNC handle and keeps its existing API and behavior.
+
+```c
+cadb_task_config_t task_config = {0};
+cadb_task_runner_t *runner = NULL;
+cadb_app_info_t apps[128];
+cadb_app_query_t query = {0};
+size_t count = 0;
+bool truncated = false;
+
+task_config.adb = adb;
+if (cadb_task_runner_create(&task_config, &runner) != CADB_OK) {
+    /* handle error */
+}
+query.system_filter = CADB_APP_FILTER_USER_ONLY;
+query.keyword = "stream"; /* optional package-name substring */
+if (cadb_task_query_apps(runner, &query, apps, 128, &count, &truncated,
+                         cancel, &task) == CADB_OK) {
+    /* inspect count records; check available_fields before using optional data */
+}
+cadb_task_runner_destroy(runner);
+```
+
+The query is bounded: `max_results == 0` uses the default limit of 256,
+`CADB_APP_QUERY_MAX_LIMIT` is 4096, and `out_truncated` signals that either
+the caller's array, requested result limit, or internal listing capture omitted
+matches. Each operation returns a task ID, stage, final state and standard
+`cadb_err_t`; command operations also retain separate device stdout/stderr and
+the shell exit code in caller-provided buffers. The existing ADB I/O timeout
+and cancellation token apply to each operation.
+
+The package label and version name are intentionally reported as unavailable:
+Android does not expose a stable, locale-independent app-label query through
+the ordinary ADB shell interface. `versionCode` is returned only when the
+device's `pm list packages --show-versioncode` output contains a parseable
+value; older package-manager implementations fall back to a plain package
+listing. The system-app and enabled flags come from Package Manager's `-s` and
+`-e` filters. Fields are valid only when their `CADB_APP_FIELD_*` bit is set.
+
+By default, uninstall/enable/disable first check the system-package listing and
+refuse a package identified as a system app with
+`CADB_ERR_PERMISSION_DENIED`. If this check fails or its output is incomplete,
+the operation fails closed. `allow_system_apps` is an explicit opt-in to issue
+the command for system packages; ordinary ADB shell access still cannot bypass
+device policy, protected-package restrictions, or OEM limitations. Android
+does not provide a reliable generic distinction between “critical” and
+“non-critical” system packages, so CADB protects all packages classified as
+system apps by default. These operations target user 0 only; they do not manage
+secondary users or work profiles. Android TV / Google TV builds differ by API
+level and vendor: package-manager flags and mutability can vary, and a command
+may return a device-side failure even after successful ADB authentication.
+
+The optional OpenSSL CLI sample exposes the operations for manual testing:
+
+```sh
+./build/examples/cadb_cli 192.168.1.80 5555 apps user stream
+./build/examples/cadb_cli 192.168.1.80 5555 disable com.example.tv
+./build/examples/cadb_cli 192.168.1.80 5555 enable com.example.tv
+./build/examples/cadb_cli 192.168.1.80 5555 uninstall com.example.tv
+# Explicit opt-in for a system package:
+./build/examples/cadb_cli 192.168.1.80 5555 disable com.android.tv --allow-system
+```
+
+Only use the system override when the target package and device recovery path
+are understood. The CLI example is not a replacement for OEM provisioning or
+privileged device-management APIs.
+
 `CADB_ERR_NOT_SUPPORTED` is reserved for a known operation or backend that the
 current build/transport cannot provide. It is distinct from `CADB_ERR_IO`, which
 reports a failed supported operation. Applications can map the stable enum to
@@ -86,6 +160,7 @@ cadb/
 │   ├── net.h                   # Transport abstraction & POSIX backend hook
 │   ├── sync.h                  # SYNC file transfer
 │   ├── task.h                  # APK install, device query, key/text helpers
+│   ├── apps.h                  # Installed-app query and package management
 │   ├── types.h                 # Error codes, structs, cadb_cancel_t
 │   └── version.h               # Version macros & accessors
 ├── src/                        # Internal implementation (never installed)

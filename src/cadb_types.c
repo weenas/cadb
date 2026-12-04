@@ -97,6 +97,8 @@ const char *cadb_err_str(cadb_err_t err)
         return "CADB_ERR_COMMAND_FAILED";
     case CADB_ERR_BUSY:
         return "CADB_ERR_BUSY";
+    case CADB_ERR_PERMISSION_DENIED:
+        return "CADB_ERR_PERMISSION_DENIED";
     default:
         return "CADB_ERR_UNKNOWN";
     }
