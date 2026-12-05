@@ -161,35 +161,37 @@ public final class BatchMain {
     }
 
     private static Result readOne(String pkg, String[] paths, int first, int pathCount,
-                                  Resources system) {
+                                  Resources system, boolean includeExtended) {
         Result result = new Result();
         result.pkg = pkg;
         result.locale = deviceLocaleTags(system);
-        try {
-            Object info = packageInfo(pkg);
-            Class<?> infoClass = Class.forName("android.content.pm.PackageInfo");
-            String version = (String) infoClass.getField("versionName").get(info);
-            if (version != null &&
-                    version.getBytes(StandardCharsets.UTF_8).length <= VERSION_MAX_BYTES) {
-                result.versionName = version;
-                result.versionAvailable = true;
+        if (includeExtended) {
+            try {
+                Object info = packageInfo(pkg);
+                Class<?> infoClass = Class.forName("android.content.pm.PackageInfo");
+                String version = (String) infoClass.getField("versionName").get(info);
+                if (version != null &&
+                        version.getBytes(StandardCharsets.UTF_8).length <= VERSION_MAX_BYTES) {
+                    result.versionName = version;
+                    result.versionAvailable = true;
+                }
+                Object application = infoClass.getField("applicationInfo").get(info);
+                if (application == null) throw new IllegalStateException("missing application info");
+                Object volume = application.getClass().getField("storageUuid").get(application);
+                if (volume == null) throw new IllegalStateException("missing storage volume UUID");
+                result.storageUuid = volume.toString();
+                result.storageAvailable = true;
+                Object stats = queryStorageStats(result.storageUuid, pkg);
+                Class<?> statsClass = Class.forName("android.app.usage.StorageStats");
+                result.appBytes = ((Long) statsClass.getMethod("getAppBytes").invoke(stats)).longValue();
+                result.dataBytes = ((Long) statsClass.getMethod("getDataBytes").invoke(stats)).longValue();
+                result.cacheBytes = ((Long) statsClass.getMethod("getCacheBytes").invoke(stats)).longValue();
+                result.appBytesAvailable = result.appBytes >= 0L;
+                result.dataBytesAvailable = result.dataBytes >= 0L;
+                result.cacheBytesAvailable = result.cacheBytes >= 0L;
+            } catch (Throwable error) {
+                result.status = itemError(error);
             }
-            Object application = infoClass.getField("applicationInfo").get(info);
-            if (application == null) throw new IllegalStateException("missing application info");
-            Object volume = application.getClass().getField("storageUuid").get(application);
-            if (volume == null) throw new IllegalStateException("missing storage volume UUID");
-            result.storageUuid = volume.toString();
-            result.storageAvailable = true;
-            Object stats = queryStorageStats(result.storageUuid, pkg);
-            Class<?> statsClass = Class.forName("android.app.usage.StorageStats");
-            result.appBytes = ((Long) statsClass.getMethod("getAppBytes").invoke(stats)).longValue();
-            result.dataBytes = ((Long) statsClass.getMethod("getDataBytes").invoke(stats)).longValue();
-            result.cacheBytes = ((Long) statsClass.getMethod("getCacheBytes").invoke(stats)).longValue();
-            result.appBytesAvailable = result.appBytes >= 0L;
-            result.dataBytesAvailable = result.dataBytes >= 0L;
-            result.cacheBytesAvailable = result.cacheBytes >= 0L;
-        } catch (Throwable error) {
-            result.status = itemError(error);
         }
         AssetManager assets = null;
         try {
@@ -272,17 +274,20 @@ public final class BatchMain {
     }
 
     public static void main(String[] args) throws Exception {
+        if (args.length < 2 || (!"0".equals(args[1]) && !"1".equals(args[1])))
+            throw new IllegalArgumentException("invalid metadata mode");
         int count = Integer.parseInt(args[0]);
+        boolean includeExtended = "1".equals(args[1]);
         if (count < 0 || count > 32) throw new IllegalArgumentException("invalid count");
         Result[] results = new Result[count];
-        int arg = 1;
+        int arg = 2;
         Resources system = Resources.getSystem();
         for (int i = 0; i < count; i++) {
             String pkg = args[arg++];
             int npaths = Integer.parseInt(args[arg++]);
             if (npaths < 1 || npaths > 16 || arg + npaths > args.length)
                 throw new IllegalArgumentException("invalid path count");
-            results[i] = readOne(pkg, args, arg, npaths, system);
+            results[i] = readOne(pkg, args, arg, npaths, system, includeExtended);
             arg += npaths;
         }
         if (arg != args.length) throw new IllegalArgumentException("extra arguments");

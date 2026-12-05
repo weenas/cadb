@@ -31,6 +31,7 @@ typedef struct mock_peer {
     unsigned int helper_pushes;
     unsigned int helper_removals;
     unsigned int helper_runs;
+    unsigned int metadata_extended_flag;
     unsigned int update_count;
     cadb_task_stage_t last_stage;
     cadb_task_state_t last_state;
@@ -62,7 +63,7 @@ typedef struct capture {
     uint64_t data_bytes[4];
     uint64_t cache_bytes[4];
     uint64_t task_ids[4];
-    char versions[4][CADB_APP_METADATA_V1_VERSION_MAX_BYTES + 1u];
+    char versions[4][CADB_APP_METADATA_V2_VERSION_MAX_BYTES + 1u];
     char volume_uuids[4][64u];
     cadb_err_t item_results[4];
     cadb_err_t callback_result;
@@ -301,6 +302,14 @@ static void answer_shell(mock_peer_t *peer)
                                  sizeof(paths) - 1u, 0u);
         }
     } else if (strstr(command, "app_process") != NULL) {
+        const char *args = strstr(command, "com.cadb.probe.BatchMain");
+        unsigned int count = 0u;
+        unsigned int extended = 9u;
+        assert(args != NULL);
+        args += strlen("com.cadb.probe.BatchMain");
+        assert(sscanf(args, "%u %u", &count, &extended) == 2);
+        assert(count <= CADB_APP_METADATA_V1_MAX_PACKAGES);
+        peer->metadata_extended_flag = extended;
         ++peer->helper_runs;
         if (peer->fail_mode == 5u) {
             size_t oversized_length = CADB_APP_METADATA_V1_QUERY_MAX_BYTES +
@@ -486,7 +495,7 @@ static void mock_task_update(void *context, const cadb_task_info_t *task)
 }
 
 static cadb_err_t capture_metadata(void *context,
-                                   const cadb_app_metadata_v1_t *metadata)
+                                   const cadb_app_metadata_v2_t *metadata)
 {
     capture_t *capture = context;
     size_t i = capture->count++;
@@ -514,7 +523,7 @@ static cadb_err_t capture_metadata(void *context,
         capture->labels[i][metadata->display_name_length] = '\0';
     }
     if (metadata->version_name_available) {
-        assert(metadata->version_name_length <= CADB_APP_METADATA_V1_VERSION_MAX_BYTES);
+        assert(metadata->version_name_length <= CADB_APP_METADATA_V2_VERSION_MAX_BYTES);
         memcpy(capture->versions[i], metadata->version_name_utf8,
                metadata->version_name_length);
         capture->versions[i][metadata->version_name_length] = '\0';
@@ -529,6 +538,26 @@ static cadb_err_t capture_metadata(void *context,
     if (metadata->icon_available)
         assert(metadata->icon_png != NULL && metadata->icon_png_length > 0u);
     return capture->callback_result;
+}
+
+typedef struct legacy_capture {
+    size_t count;
+    bool first_label_available;
+    bool first_icon_available;
+    uint64_t first_task_id;
+} legacy_capture_t;
+
+static cadb_err_t capture_metadata_v1(void *context,
+                                      const cadb_app_metadata_v1_t *metadata)
+{
+    legacy_capture_t *capture = context;
+    if (capture->count == 0u) {
+        capture->first_label_available = metadata->display_name_available;
+        capture->first_icon_available = metadata->icon_available;
+        capture->first_task_id = metadata->task_id;
+    }
+    ++capture->count;
+    return CADB_OK;
 }
 
 static void setup(mock_peer_t *peer, cadb_t **adb, cadb_net_t **net,
@@ -579,20 +608,20 @@ int main(void)
     cadb_cancel_t *cancel = NULL;
     capture_t capture = {0};
     const char *packages[] = {"com.example.tv", "com.example.missing"};
-    cadb_app_metadata_query_v1_t query = {packages, 2u, capture_metadata,
+    cadb_app_metadata_query_v2_t query = {packages, 2u, capture_metadata,
                                           &capture};
 
     peer.png_length = make_png(peer.png, sizeof(peer.png), 2u, false);
     setup(&peer, &adb, &net, &sync, &runner);
 
     cadb_err_t first_result =
-        cadb_task_query_app_metadata_v1(runner, &query, NULL, &task);
+        cadb_task_query_app_metadata_v2(runner, &query, NULL, &task);
     if (first_result != CADB_OK)
         fprintf(stderr, "metadata initial result: %s stage=%d cleanup=%s\n",
                 cadb_err_str(first_result), (int)task.stage,
                 cadb_err_str(task.cleanup_result));
     assert(first_result == CADB_OK);
-    assert(task.kind == CADB_TASK_QUERY_APP_METADATA_V1 &&
+    assert(task.kind == CADB_TASK_QUERY_APP_METADATA_V2 &&
            task.state == CADB_TASK_SUCCEEDED && task.task_id != 0u);
     assert(capture.task_ids[0] == task.task_id &&
            capture.task_ids[1] == task.task_id);
@@ -616,56 +645,70 @@ int main(void)
     assert(!capture.version_available[1] && !capture.app_bytes_available[1]);
     assert(peer.helper_pushes == 1u && peer.helper_runs == 1u &&
            peer.helper_removals == 1u && !peer.remote_helper_exists);
+    assert(peer.metadata_extended_flag == 1u);
+
+    /* Keep the original v1 result layout and task identity functional. */
+    legacy_capture_t legacy_capture = {0};
+    cadb_app_metadata_query_v1_t legacy_query = {
+        packages, 2u, capture_metadata_v1, &legacy_capture
+    };
+    assert(cadb_task_query_app_metadata_v1(runner, &legacy_query, NULL,
+                                           &task) == CADB_OK);
+    assert(task.kind == CADB_TASK_QUERY_APP_METADATA_V1 &&
+           task.state == CADB_TASK_SUCCEEDED);
+    assert(legacy_capture.count == 2u && legacy_capture.first_task_id == task.task_id);
+    assert(legacy_capture.first_label_available && legacy_capture.first_icon_available);
+    assert(peer.metadata_extended_flag == 0u);
 
     capture = (capture_t){0};
     peer.icon_mode = 1u; /* invalid PNG CRC: label still survives */
-    assert(cadb_task_query_app_metadata_v1(runner, &query, NULL, &task) ==
+    assert(cadb_task_query_app_metadata_v2(runner, &query, NULL, &task) ==
            CADB_OK);
     assert(capture.count == 2u && capture.label_available[0] &&
            !capture.icon_available[0]);
     peer.icon_mode = 2u; /* beyond the per-icon byte cap */
     capture = (capture_t){0};
-    assert(cadb_task_query_app_metadata_v1(runner, &query, NULL, &task) ==
+    assert(cadb_task_query_app_metadata_v2(runner, &query, NULL, &task) ==
            CADB_OK);
     assert(capture.label_available[0] && !capture.icon_available[0]);
     peer.icon_mode = 0u;
 
     capture = (capture_t){0};
     peer.metadata_mode = 1u; /* PackageManager can supply an empty versionName. */
-    assert(cadb_task_query_app_metadata_v1(runner, &query, NULL, &task) == CADB_OK);
+    assert(cadb_task_query_app_metadata_v2(runner, &query, NULL, &task) == CADB_OK);
     assert(capture.version_available[0] && capture.versions[0][0] == '\0');
     capture = (capture_t){0};
     peer.metadata_mode = 2u; /* Independent field availability. */
-    assert(cadb_task_query_app_metadata_v1(runner, &query, NULL, &task) == CADB_OK);
+    assert(cadb_task_query_app_metadata_v2(runner, &query, NULL, &task) == CADB_OK);
     assert(!capture.app_bytes_available[0] && capture.data_bytes_available[0] &&
            !capture.cache_bytes_available[0]);
     capture = (capture_t){0};
     peer.metadata_mode = 3u; /* Available zero is not the unavailable sentinel. */
-    assert(cadb_task_query_app_metadata_v1(runner, &query, NULL, &task) == CADB_OK);
+    assert(cadb_task_query_app_metadata_v2(runner, &query, NULL, &task) == CADB_OK);
     assert(capture.app_bytes_available[0] && capture.app_bytes[0] == 0u &&
            capture.data_bytes_available[0] && capture.data_bytes[0] == 0u &&
            capture.cache_bytes_available[0] && capture.cache_bytes[0] == 0u);
     capture = (capture_t){0};
     peer.metadata_mode = 4u; /* Permission failure leaves names/versions intact. */
-    assert(cadb_task_query_app_metadata_v1(runner, &query, NULL, &task) == CADB_OK);
+    assert(cadb_task_query_app_metadata_v2(runner, &query, NULL, &task) == CADB_OK);
     assert(capture.item_results[0] == CADB_ERR_PERMISSION_DENIED &&
            capture.version_available[0] && !capture.app_bytes_available[0]);
     peer.metadata_mode = 0u;
 
     capture = (capture_t){0};
     peer.metadata_mode = 5u; /* Preserve the full unsigned 64-bit wire value. */
-    assert(cadb_task_query_app_metadata_v1(runner, &query, NULL, &task) == CADB_OK);
+    assert(cadb_task_query_app_metadata_v2(runner, &query, NULL, &task) == CADB_OK);
     assert(capture.app_bytes_available[0] &&
            capture.app_bytes[0] == UINT64_MAX);
     peer.metadata_mode = 6u; /* Version may be absent while stats remain available. */
     capture = (capture_t){0};
-    assert(cadb_task_query_app_metadata_v1(runner, &query, NULL, &task) == CADB_OK);
+    assert(cadb_task_query_app_metadata_v2(runner, &query, NULL, &task) == CADB_OK);
     assert(!capture.version_available[0] && capture.app_bytes_available[0]);
     peer.metadata_mode = 0u;
 
     capture = (capture_t){0};
     peer.label_mode = 1u; /* invalid UTF-8 name is unavailable, icon survives */
-    assert(cadb_task_query_app_metadata_v1(runner, &query, NULL, &task) ==
+    assert(cadb_task_query_app_metadata_v2(runner, &query, NULL, &task) ==
            CADB_OK);
     assert(!capture.label_available[0] && capture.icon_available[0]);
     peer.label_mode = 0u;
@@ -673,7 +716,7 @@ int main(void)
     peer.path_mode = 1u; /* untrusted path rejected; no helper deployed */
     capture = (capture_t){0};
     unsigned int pushes_before = peer.helper_pushes;
-    assert(cadb_task_query_app_metadata_v1(runner, &query, NULL, &task) ==
+    assert(cadb_task_query_app_metadata_v2(runner, &query, NULL, &task) ==
            CADB_OK);
     assert(capture.count == 2u && capture.item_results[0] == CADB_ERR_PROTOCOL);
     assert(peer.helper_pushes == pushes_before);
@@ -681,7 +724,7 @@ int main(void)
 
     peer.path_mode = 2u; /* Adopted storage APK paths are accepted safely. */
     capture = (capture_t){0};
-    assert(cadb_task_query_app_metadata_v1(runner, &query, NULL, &task) ==
+    assert(cadb_task_query_app_metadata_v2(runner, &query, NULL, &task) ==
            CADB_OK);
     assert(capture.count == 2u && capture.item_results[0] == CADB_OK);
     peer.path_mode = 0u;
@@ -689,7 +732,7 @@ int main(void)
     const char *bad_packages[] = {"com.example.tv;id"};
     query.package_names = bad_packages; query.package_count = 1u;
     unsigned int runs_before = peer.helper_runs;
-    assert(cadb_task_query_app_metadata_v1(runner, &query, NULL, &task) ==
+    assert(cadb_task_query_app_metadata_v2(runner, &query, NULL, &task) ==
            CADB_ERR_INVALID_ARGUMENT);
     assert(peer.helper_runs == runs_before);
     query.package_names = packages; query.package_count = 2u;
@@ -699,24 +742,24 @@ int main(void)
         too_many[i] = "com.example.tv";
     query.package_names = too_many;
     query.package_count = sizeof(too_many) / sizeof(too_many[0]);
-    assert(cadb_task_query_app_metadata_v1(runner, &query, NULL, &task) ==
+    assert(cadb_task_query_app_metadata_v2(runner, &query, NULL, &task) ==
            CADB_ERR_INVALID_ARGUMENT);
     query.package_names = packages;
     query.package_count = 2u;
 
     assert(cadb_cancel_create(&cancel) == CADB_OK);
     cadb_cancel_trigger(cancel);
-    assert(cadb_task_query_app_metadata_v1(runner, &query, cancel, &task) ==
+    assert(cadb_task_query_app_metadata_v2(runner, &query, cancel, &task) ==
            CADB_ERR_CANCELLED);
     assert(task.state == CADB_TASK_CANCELLED);
     cadb_cancel_reset(cancel);
 
     peer.fail_mode = 1u;
-    assert(cadb_task_query_app_metadata_v1(runner, &query, NULL, &task) ==
+    assert(cadb_task_query_app_metadata_v2(runner, &query, NULL, &task) ==
            CADB_ERR_TIMEOUT);
     peer.incoming_offset = peer.incoming_length = 0u;
     peer.fail_mode = 2u;
-    assert(cadb_task_query_app_metadata_v1(runner, &query, NULL, &task) ==
+    assert(cadb_task_query_app_metadata_v2(runner, &query, NULL, &task) ==
            CADB_ERR_IO);
     peer.incoming_offset = peer.incoming_length = 0u;
     peer.fail_mode = 0u;
@@ -724,7 +767,7 @@ int main(void)
     peer.cleanup_exit = 1u;
     capture = (capture_t){0};
     cadb_err_t cleanup_test_result =
-        cadb_task_query_app_metadata_v1(runner, &query, NULL, &task);
+        cadb_task_query_app_metadata_v2(runner, &query, NULL, &task);
     if (cleanup_test_result != CADB_ERR_COMMAND_FAILED)
         fprintf(stderr, "cleanup result=%s cleanup=%s stage=%d\n",
                 cadb_err_str(cleanup_test_result),
@@ -735,43 +778,43 @@ int main(void)
     peer.cleanup_exit = 0u;
 
     peer.fail_mode = 3u; /* device helper exits with an error */
-    assert(cadb_task_query_app_metadata_v1(runner, &query, NULL, &task) ==
+    assert(cadb_task_query_app_metadata_v2(runner, &query, NULL, &task) ==
            CADB_ERR_COMMAND_FAILED);
     assert(task.cleanup_result == CADB_OK && !peer.remote_helper_exists);
     peer.fail_mode = 0u;
 
     peer.fail_mode = 4u; /* malformed helper frame is rejected and cleaned up */
-    assert(cadb_task_query_app_metadata_v1(runner, &query, NULL, &task) ==
+    assert(cadb_task_query_app_metadata_v2(runner, &query, NULL, &task) ==
            CADB_ERR_PROTOCOL);
     assert(task.cleanup_result == CADB_OK && !peer.remote_helper_exists);
     peer.fail_mode = 0u;
 
     peer.fail_mode = 5u; /* stdout beyond the bounded helper buffer is rejected */
-    assert(cadb_task_query_app_metadata_v1(runner, &query, NULL, &task) ==
+    assert(cadb_task_query_app_metadata_v2(runner, &query, NULL, &task) ==
            CADB_ERR_PROTOCOL);
     assert(task.cleanup_result == CADB_OK && !peer.remote_helper_exists);
     peer.fail_mode = 0u;
 
     capture.callback_result = CADB_ERR_INTERNAL;
     capture.count = 0u;
-    assert(cadb_task_query_app_metadata_v1(runner, &query, NULL, &task) ==
+    assert(cadb_task_query_app_metadata_v2(runner, &query, NULL, &task) ==
            CADB_ERR_INTERNAL);
     assert(capture.count == 1u && !peer.remote_helper_exists);
     capture.callback_result = CADB_OK;
 
     peer.progress_result = CADB_ERR_INTERNAL;
-    assert(cadb_task_query_app_metadata_v1(runner, &query, NULL, &task) ==
+    assert(cadb_task_query_app_metadata_v2(runner, &query, NULL, &task) ==
            CADB_ERR_INTERNAL);
     assert(peer.helper_removals >= 4u && !peer.remote_helper_exists);
     peer.progress_result = CADB_OK;
 
     peer.zero_sync_send = true;
-    assert(cadb_task_query_app_metadata_v1(runner, &query, NULL, &task) ==
+    assert(cadb_task_query_app_metadata_v2(runner, &query, NULL, &task) ==
            CADB_ERR_IO);
     assert(!peer.remote_helper_exists);
 
     peer.cancel_during_progress = cancel;
-    assert(cadb_task_query_app_metadata_v1(runner, &query, cancel, &task) ==
+    assert(cadb_task_query_app_metadata_v2(runner, &query, cancel, &task) ==
            CADB_ERR_CANCELLED);
     assert(task.state == CADB_TASK_CANCELLED && !peer.remote_helper_exists);
     peer.cancel_during_progress = NULL;

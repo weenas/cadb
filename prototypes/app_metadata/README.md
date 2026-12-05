@@ -1,11 +1,12 @@
 # Installed app metadata helper
 
 `BatchMain.java` is the Android-side helper embedded by the
-`cadb_task_query_app_metadata_v1` implementation. It reads labels and icons
+`cadb_task_query_app_metadata_v2` implementation. It reads labels and icons
 from installed APK resources, retrieves version names and storage volume IDs
 from PackageManager, and requests per-package storage counters through
-`StorageStatsManager`. It is deployed to `/data/local/tmp` only for the
-duration of a bounded CADB task.
+`StorageStatsManager`. Version 1 callers use the same helper in basic mode and
+do not request version or storage statistics. The helper is deployed to
+`/data/local/tmp` only for the duration of a bounded CADB task.
 
 ## Tested path
 

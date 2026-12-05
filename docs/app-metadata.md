@@ -3,18 +3,20 @@
 `cadb_task_query_apps` remains unchanged and keeps its existing structure and
 filtering behavior. It continues to return package names and package metadata
 available through the shell. Call the separately versioned
-`cadb_task_query_app_metadata_v1` API when localized labels, version names,
-icons, and storage statistics are needed.
+`cadb_task_query_app_metadata_v1` API when localized labels and icons are
+needed. Use `cadb_task_query_app_metadata_v2` to additionally request version
+names and storage statistics. The v1 result layout and callback ABI remain
+unchanged; v1 calls do not request extended metadata from Android.
 
-The v1 API accepts up to 32 explicit, validated package names. It invokes the
-result callback once per requested package, in request order. Each callback
-contains the task ID, UTF-8 display name, PackageManager `versionName`, PNG
-icon, storage volume UUID, and storage counters where available, plus
-independent availability flags and a per-item `cadb_err_t`. An unavailable
-field has a false flag, NULL pointer, and zero length. An explicitly empty
-PackageManager version name is available with length zero. A failed item does
-not prevent results for the other packages. The existing list keyword
-continues to match package names only; this API does not add label search.
+Both APIs accept up to 32 explicit, validated package names and invoke the
+result callback once per requested package, in request order. Each provides
+the task ID, UTF-8 display name, PNG icon, availability flags, and per-item
+`cadb_err_t`. A failed item does not prevent results for other packages. V2
+also provides PackageManager `versionName`, storage volume UUID, and storage
+counters where available. An unavailable field has a false flag, NULL pointer,
+and zero length. An explicitly empty PackageManager version name is available
+with length zero. The existing list keyword continues to match package names
+only; these APIs do not add label search.
 
 ## Ownership, limits, and task behavior
 
@@ -22,9 +24,9 @@ continues to match package names only; this API does not add label search.
   call. Callback string and PNG pointers are owned by CADB and valid only until
   that callback returns; copy them to retain them.
 - The label is UTF-8 in the device's default resource locale, limited to 4 KiB.
-- `version_name_utf8` is the exact non-null `PackageInfo.versionName` supplied
-  by Android PackageManager, encoded as UTF-8 and limited to 4 KiB. CADB never
-  derives it from `versionCode`.
+- In v2, `version_name_utf8` is the exact non-null `PackageInfo.versionName`
+  supplied by Android PackageManager, encoded as UTF-8 and limited to 4 KiB.
+  CADB never derives it from `versionCode`.
 - Storage statistics are for Android user 0 and the exact storage volume UUID
   reported for that package by
   [`ApplicationInfo.storageUuid`](https://developer.android.com/reference/android/content/pm/ApplicationInfo#storageUuid).
@@ -107,7 +109,7 @@ real-device CADB C client.
 
 ```c
 static cadb_err_t on_app_metadata(
-    void *context, const cadb_app_metadata_v1_t *item)
+    void *context, const cadb_app_metadata_v2_t *item)
 {
     (void)context;
     if (item->display_name_available) {
@@ -126,11 +128,11 @@ static cadb_err_t on_app_metadata(
 }
 
 const char *packages[] = {"com.example.tv"};
-cadb_app_metadata_query_v1_t query = {
+cadb_app_metadata_query_v2_t query = {
     packages, 1u, on_app_metadata, NULL
 };
 cadb_task_info_t task;
-cadb_err_t err = cadb_task_query_app_metadata_v1(
+cadb_err_t err = cadb_task_query_app_metadata_v2(
     runner, &query, cancel, &task);
 ```
 

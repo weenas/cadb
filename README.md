@@ -111,7 +111,9 @@ valid only when their `CADB_APP_FIELD_*` bit is set.
 
 For device-localized application labels, the original PackageManager
 `versionName`, PNG icons, and per-volume storage statistics, use the additive,
-versioned `cadb_task_query_app_metadata_v1` task after obtaining package names.
+versioned `cadb_task_query_app_metadata_v1` task after obtaining package names
+for display names and icons. Use `cadb_task_query_app_metadata_v2` when version
+and storage details are also needed; v1's public layout remains unchanged.
 It leaves `cadb_task_query_apps` and its ABI unchanged, reports independent
 field availability through a callback, and uses a bounded temporary helper.
 Storage statistics require Android API 26+ and a device that permits the ADB
