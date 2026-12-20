@@ -64,7 +64,25 @@ int main(void)
     CHECK(handle == CADB_INVALID_SOCKET);
 
     g_phase = 2;
-    set_endpoint(&endpoint, "127.0.0.1", 1u);
+    /* Refused connect: use a just-closed loopback ephemeral port.
+     * Connecting to a well-known low port (e.g. 1) is not reliable on
+     * CI runners, where the SYN may be dropped instead of refused,
+     * which correctly surfaces as a timeout rather than an I/O error. */
+    CHECK(WSAStartup(MAKEWORD(2, 2), &wsa_data) == 0);
+    listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    CHECK(listener != INVALID_SOCKET);
+    memset(&address, 0, sizeof(address));
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    address.sin_port = 0;
+    CHECK(bind(listener, (struct sockaddr *)&address,
+               (int)sizeof(address)) == 0);
+    address_length = (int)sizeof(address);
+    CHECK(getsockname(listener, (struct sockaddr *)&address,
+                      &address_length) == 0);
+    set_endpoint(&endpoint, "127.0.0.1", ntohs(address.sin_port));
+    CHECK(closesocket(listener) == 0);
+    listener = INVALID_SOCKET;
     CHECK(cadb_net_connect(net, &endpoint, 2000u, NULL, &handle) ==
            CADB_ERR_IO);
     CHECK(handle == CADB_INVALID_SOCKET);
@@ -78,7 +96,6 @@ int main(void)
     cadb_cancel_destroy(cancel);
 
     g_phase = 4;
-    CHECK(WSAStartup(MAKEWORD(2, 2), &wsa_data) == 0);
     listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     CHECK(listener != INVALID_SOCKET);
     memset(&address, 0, sizeof(address));
