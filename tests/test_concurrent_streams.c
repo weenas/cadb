@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -111,9 +112,27 @@ static cadb_err_t mock_receive(void *ctx, cadb_socket_t handle,
     mock_net_t *m = ctx;
     size_t available;
     size_t n;
-    (void)handle; (void)ms; (void)cancel;
-    mock_lock(m);
-    available = m->incoming_length - m->incoming_offset;
+    uint32_t waited = 0u;
+    (void)handle; (void)cancel;
+    /* Honor the transport contract: CADB_ERR_TIMEOUT only after waiting
+     * the full interval, so a peer thread can queue its reply meanwhile. */
+    for (;;) {
+        mock_lock(m);
+        available = m->incoming_length - m->incoming_offset;
+        if (available > 0u || waited >= ms) {
+            break;
+        }
+        mock_unlock(m);
+#if defined(_WIN32)
+        Sleep(1u);
+#else
+        {
+            struct timespec ts = {0, 1000000L};
+            nanosleep(&ts, NULL);
+        }
+#endif
+        waited += 1u;
+    }
     n = available < capacity ? available : capacity;
     if (n == 0u) {
         mock_unlock(m);
