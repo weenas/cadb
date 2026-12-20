@@ -231,11 +231,33 @@ static cadb_err_t connect_winsock(void *context,
                     result = CADB_OK;
                     break;
                 }
-                /* POLLOUT means the connect attempt completed; if the
-                 * socket is still not connected (SO_ERROR may lag on
-                 * Windows), it failed. Waiting again can consume the
-                 * error indication and misreport this as a timeout. */
+                /* POLLOUT means the connect attempt completed, but
+                 * SO_ERROR/getpeername can lag briefly on Windows for
+                 * both success and refusal. Poll them for a short
+                 * grace period instead of guessing: a peer appearing
+                 * means success, a latched error means failure, and
+                 * neither within the grace period is a failure (not a
+                 * timeout, since the attempt already completed). */
                 result = CADB_ERR_IO;
+                {
+                    int grace;
+                    for (grace = 0; grace < 100; ++grace) {
+                        Sleep(1u);
+                        peer_len = (int)sizeof(peer_addr);
+                        if (getpeername(socket_handle,
+                                        (struct sockaddr *)&peer_addr,
+                                        &peer_len) == 0) {
+                            result = CADB_OK;
+                            break;
+                        }
+                        len = (int)sizeof(so_err);
+                        if (getsockopt(socket_handle, SOL_SOCKET, SO_ERROR,
+                                       (char *)&so_err, &len) == 0 &&
+                            so_err != 0) {
+                            break;
+                        }
+                    }
+                }
                 break;
             }
         } else {
