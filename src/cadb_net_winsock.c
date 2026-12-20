@@ -216,26 +216,77 @@ static cadb_err_t connect_winsock(void *context,
             continue;
         }
 
-        rc = connect(socket_handle, it->ai_addr, (int)it->ai_addrlen);
-        if (rc == SOCKET_ERROR && WSAGetLastError() == WSAEWOULDBLOCK) {
-            short revents = 0;
-            int so_err = 0;
-            int len = (int)sizeof(so_err);
+        /*
+         * Use FD_CONNECT event notification for the connect outcome:
+         * it reports the definitive error code via
+         * WSAEnumNetworkEvents, unlike select()/WSAPoll() readiness
+         * plus SO_ERROR, whose writable/exception signalling and
+         * error latching race on Windows (a refused connect could
+         * look writable with SO_ERROR still 0).
+         */
+        {
+            WSAEVENT connect_event = WSACreateEvent();
 
-            result = wait_ready_ex(socket_handle, POLLOUT, deadline_ms,
-                                   cancel, &revents);
-            if (result == CADB_OK &&
-                ((revents & POLLERR) != 0 ||
-                 getsockopt(socket_handle, SOL_SOCKET, SO_ERROR,
-                            (char *)&so_err, &len) == SOCKET_ERROR ||
-                 so_err != 0)) {
-                /* Exception set (or a latched SO_ERROR): the connect
-                 * attempt completed and failed, e.g. refused. Report
-                 * I/O error, never a timeout. */
-                result = CADB_ERR_IO;
+            if (connect_event == WSA_INVALID_EVENT ||
+                WSAEventSelect(socket_handle, connect_event,
+                               FD_CONNECT) == SOCKET_ERROR) {
+                if (connect_event != WSA_INVALID_EVENT) {
+                    (void)WSACloseEvent(connect_event);
+                }
+                (void)closesocket(socket_handle);
+                continue;
             }
-        } else {
-            result = rc == 0 ? CADB_OK : CADB_ERR_IO;
+
+            rc = connect(socket_handle, it->ai_addr, (int)it->ai_addrlen);
+            if (rc == 0) {
+                result = CADB_OK;
+            } else if (WSAGetLastError() != WSAEWOULDBLOCK) {
+                result = CADB_ERR_IO;
+            } else {
+                result = CADB_ERR_TIMEOUT;
+                for (;;) {
+                    uint64_t now = monotonic_ms();
+                    DWORD wait_ms;
+                    DWORD wait_rc;
+
+                    if (cadb_cancel_is_triggered(cancel)) {
+                        result = CADB_ERR_CANCELLED;
+                        break;
+                    }
+                    if (now >= deadline_ms) {
+                        result = CADB_ERR_TIMEOUT;
+                        break;
+                    }
+                    wait_ms = (deadline_ms - now) > 100u
+                                  ? 100u
+                                  : (DWORD)(deadline_ms - now);
+                    wait_rc = WSAWaitForMultipleEvents(
+                        1, &connect_event, FALSE, wait_ms, FALSE);
+                    if (wait_rc == WSA_WAIT_EVENT_0) {
+                        WSANETWORKEVENTS network_events;
+
+                        if (WSAEnumNetworkEvents(socket_handle,
+                                                 connect_event,
+                                                 &network_events) ==
+                                SOCKET_ERROR ||
+                            (network_events.lNetworkEvents & FD_CONNECT) ==
+                                0 ||
+                            network_events.iErrorCode[FD_CONNECT_BIT] != 0) {
+                            result = CADB_ERR_IO;
+                        } else {
+                            result = CADB_OK;
+                        }
+                        break;
+                    }
+                    if (wait_rc != WSA_WAIT_TIMEOUT) {
+                        result = CADB_ERR_IO;
+                        break;
+                    }
+                }
+            }
+
+            (void)WSAEventSelect(socket_handle, NULL, 0);
+            (void)WSACloseEvent(connect_event);
         }
 
         /* Keep the socket non-blocking so send/receive can enforce their
