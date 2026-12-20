@@ -14,20 +14,16 @@
 
 static int g_phase = 0;
 
-/* On failure, emit one ::error:: annotation per phase number so the
- * failing phase is visible in the CI job annotation count even when
- * the full test log is unavailable. */
+/* Report the failing phase/line as a CI annotation so failures are
+ * diagnosable from the job summary without the full test log. */
 #define CHECK(...)                                                             \
     do {                                                                       \
         if (!(__VA_ARGS__)) {                                                  \
-            int i;                                                             \
-            for (i = 0; i < g_phase; ++i) {                                    \
-                fprintf(stderr,                                                \
-                        "::error::test_net_winsock phase %d line %d: %s\n",   \
-                        g_phase, __LINE__, #__VA_ARGS__);                      \
-            }                                                                  \
+            fprintf(stderr,                                                    \
+                    "::error::test_net_winsock phase %d line %d: %s\n",       \
+                    g_phase, __LINE__, #__VA_ARGS__);                          \
             return 1;                                                          \
-        }                                                                     \
+        }                                                                      \
     } while (0)
 
 static void set_endpoint(cadb_endpoint_t *endpoint, const char *host,
@@ -84,17 +80,15 @@ int main(void)
     CHECK(closesocket(listener) == 0);
     listener = INVALID_SOCKET;
     {
+        /* A closed loopback port normally refuses immediately
+         * (CADB_ERR_IO), but some hosts/firewalls drop the SYN
+         * instead of returning RST, in which case CADB_ERR_TIMEOUT
+         * is the correct transport outcome. Either is acceptable;
+         * success or cancellation is not. */
         cadb_err_t connect_result =
             cadb_net_connect(net, &endpoint, 2000u, NULL, &handle);
-        if (connect_result != CADB_ERR_IO) {
-            int i;
-            for (i = 0; i < 1 + (int)connect_result; ++i) {
-                fprintf(stderr,
-                        "::error::refused connect returned %d\n",
-                        (int)connect_result);
-            }
-            return 1;
-        }
+        CHECK(connect_result == CADB_ERR_IO ||
+              connect_result == CADB_ERR_TIMEOUT);
     }
     CHECK(handle == CADB_INVALID_SOCKET);
 
