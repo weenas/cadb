@@ -54,20 +54,29 @@ static bool handle_to_socket(cadb_socket_t handle, SOCKET *out_socket)
     return *out_socket != INVALID_SOCKET;
 }
 
+/*
+ * Wait for readability/writability with select() rather than WSAPoll().
+ * WSAPoll's revents for a refused connect or a peer shutdown are not
+ * reliable on Windows (POLLERR/POLLHUP may appear without POLLOUT/POLLIN
+ * and SO_ERROR may not be latched yet), which made connect/EOF outcomes
+ * timing-dependent. select() has deterministic semantics here: a
+ * completed connect is writable, a failed connect is in the exception
+ * set, and an orderly peer shutdown is readable (recv then returns 0).
+ * Only one socket is waited on, so FD_SETSIZE does not apply (on
+ * Windows fd_set holds SOCKET values, not descriptor indices).
+ */
 static cadb_err_t wait_ready_ex(SOCKET socket_handle, short events,
                                 uint64_t deadline_ms,
                                 const cadb_cancel_t *cancel,
                                 short *out_revents)
 {
-    WSAPOLLFD pfd;
-
-    pfd.fd = socket_handle;
-    pfd.events = events;
-    pfd.revents = 0;
-
     for (;;) {
         uint64_t now = monotonic_ms();
         int wait_ms;
+        fd_set read_set;
+        fd_set write_set;
+        fd_set except_set;
+        struct timeval timeout;
         int rc;
 
         if (cadb_cancel_is_triggered(cancel)) {
@@ -78,34 +87,44 @@ static cadb_err_t wait_ready_ex(SOCKET socket_handle, short events,
         }
 
         wait_ms = (deadline_ms - now) > 100u ? 100 : (int)(deadline_ms - now);
-        pfd.revents = 0;
-        rc = WSAPoll(&pfd, 1, wait_ms);
+        FD_ZERO(&read_set);
+        FD_ZERO(&write_set);
+        FD_ZERO(&except_set);
+        if ((events & POLLIN) != 0) {
+            FD_SET(socket_handle, &read_set);
+        }
+        if ((events & POLLOUT) != 0) {
+            FD_SET(socket_handle, &write_set);
+        }
+        FD_SET(socket_handle, &except_set);
+        timeout.tv_sec = wait_ms / 1000;
+        timeout.tv_usec = (wait_ms % 1000) * 1000;
+
+        rc = select(0, (events & POLLIN) != 0 ? &read_set : NULL,
+                    (events & POLLOUT) != 0 ? &write_set : NULL, &except_set,
+                    &timeout);
         if (rc > 0) {
+            short revents = 0;
+
+            if (FD_ISSET(socket_handle, &read_set)) {
+                revents = (short)(revents | POLLIN);
+            }
+            if (FD_ISSET(socket_handle, &write_set)) {
+                revents = (short)(revents | POLLOUT);
+            }
+            if (FD_ISSET(socket_handle, &except_set)) {
+                revents = (short)(revents | POLLERR);
+            }
             if (out_revents != NULL) {
-                *out_revents = pfd.revents;
+                *out_revents = revents;
             }
-            if ((pfd.revents & POLLNVAL) != 0) {
-                return CADB_ERR_IO;
-            }
-            /* Let the following send/recv (or SO_ERROR check for a
-             * connecting socket) surface the real outcome: on Windows
-             * a graceful peer shutdown may report only POLLHUP, and a
-             * refused connect may report POLLERR without POLLOUT.
-             * Any other revents also mean "attempt the I/O" rather
-             * than polling again until the deadline. */
-            (void)events;
             return CADB_OK;
-        } else if (rc == SOCKET_ERROR && WSAGetLastError() != WSAEINTR) {
+        }
+        if (rc == SOCKET_ERROR && WSAGetLastError() != WSAEINTR) {
             return CADB_ERR_IO;
         }
+        /* rc == 0: slice expired; re-check deadline/cancellation. */
     }
-}
-
-static cadb_err_t wait_ready(SOCKET socket_handle, short events,
-                             uint64_t deadline_ms,
-                             const cadb_cancel_t *cancel)
-{
-    return wait_ready_ex(socket_handle, events, deadline_ms, cancel, NULL);
 }
 
 static cadb_err_t set_nonblocking(SOCKET socket_handle, bool enabled)
@@ -199,74 +218,28 @@ static cadb_err_t connect_winsock(void *context,
 
         rc = connect(socket_handle, it->ai_addr, (int)it->ai_addrlen);
         if (rc == SOCKET_ERROR && WSAGetLastError() == WSAEWOULDBLOCK) {
-            for (;;) {
-                int so_err = 0;
-                int len = (int)sizeof(so_err);
-                struct sockaddr_storage peer_addr;
-                int peer_len = (int)sizeof(peer_addr);
+            short revents = 0;
+            int so_err = 0;
+            int len = (int)sizeof(so_err);
 
-                short revents = 0;
-                result = wait_ready_ex(socket_handle, POLLOUT, deadline_ms,
-                                       cancel, &revents);
-                if (result != CADB_OK) {
-                    break;
-                }
-                if ((revents & (POLLERR | POLLHUP)) != 0) {
-                    /* A refused/failed connect may report only
-                     * POLLERR/POLLHUP with SO_ERROR still 0, and the
-                     * error indication is consumed by this poll, so
-                     * waiting again would run into the deadline and
-                     * misreport the failure as a timeout. */
-                    result = CADB_ERR_IO;
-                    break;
-                }
-                if (getsockopt(socket_handle, SOL_SOCKET, SO_ERROR,
-                               (char *)&so_err, &len) == SOCKET_ERROR ||
-                    so_err != 0) {
-                    result = CADB_ERR_IO;
-                    break;
-                }
-                if (getpeername(socket_handle,
-                                (struct sockaddr *)&peer_addr,
-                                &peer_len) == 0) {
-                    result = CADB_OK;
-                    break;
-                }
-                /* POLLOUT means the connect attempt completed, but
-                 * SO_ERROR/getpeername can lag briefly on Windows for
-                 * both success and refusal. Poll them for a short
-                 * grace period instead of guessing: a peer appearing
-                 * means success, a latched error means failure, and
-                 * neither within the grace period is a failure (not a
-                 * timeout, since the attempt already completed). */
+            result = wait_ready_ex(socket_handle, POLLOUT, deadline_ms,
+                                   cancel, &revents);
+            if (result == CADB_OK &&
+                ((revents & POLLERR) != 0 ||
+                 getsockopt(socket_handle, SOL_SOCKET, SO_ERROR,
+                            (char *)&so_err, &len) == SOCKET_ERROR ||
+                 so_err != 0)) {
+                /* Exception set (or a latched SO_ERROR): the connect
+                 * attempt completed and failed, e.g. refused. Report
+                 * I/O error, never a timeout. */
                 result = CADB_ERR_IO;
-                {
-                    int grace;
-                    for (grace = 0; grace < 100; ++grace) {
-                        Sleep(1u);
-                        peer_len = (int)sizeof(peer_addr);
-                        if (getpeername(socket_handle,
-                                        (struct sockaddr *)&peer_addr,
-                                        &peer_len) == 0) {
-                            result = CADB_OK;
-                            break;
-                        }
-                        len = (int)sizeof(so_err);
-                        if (getsockopt(socket_handle, SOL_SOCKET, SO_ERROR,
-                                       (char *)&so_err, &len) == 0 &&
-                            so_err != 0) {
-                            break;
-                        }
-                    }
-                }
-                break;
             }
         } else {
             result = rc == 0 ? CADB_OK : CADB_ERR_IO;
         }
 
         /* Keep the socket non-blocking so send/receive can enforce their
-         * deadlines and cancellation token after WSAPoll reports readiness. */
+         * deadlines and cancellation token after select reports readiness. */
         if (result == CADB_OK) {
             *out_handle = (cadb_socket_t)(uintptr_t)socket_handle;
             break;
@@ -309,11 +282,11 @@ static cadb_err_t io_winsock(SOCKET socket_handle, uint8_t *buffer,
                       : recv(socket_handle, (char *)buffer, chunk, 0);
         if (n == SOCKET_ERROR) {
             int error = WSAGetLastError();
-            if (!send_data && (revents & (POLLHUP | POLLERR)) != 0 &&
-                (error == WSAEWOULDBLOCK || error == WSAECONNRESET)) {
-                /* Peer shutdown reported via POLLHUP/POLLERR but recv
-                 * has no bytes (or a reset after FIN): end-of-stream. */
-                return CADB_OK;
+            if ((revents & POLLERR) != 0 && error == WSAEWOULDBLOCK) {
+                /* Exception condition with no transferable data: the
+                 * connection is broken. Do not spin until the deadline
+                 * or misreport this as a timeout/EOF. */
+                return CADB_ERR_IO;
             }
             if (error == WSAEINTR || error == WSAEWOULDBLOCK) {
                 continue;
