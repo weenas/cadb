@@ -87,13 +87,14 @@ static cadb_err_t wait_ready_ex(SOCKET socket_handle, short events,
             if ((pfd.revents & POLLNVAL) != 0) {
                 return CADB_ERR_IO;
             }
-            if ((pfd.revents & (events | POLLERR | POLLHUP)) != 0) {
-                /* Let the following send/recv (or SO_ERROR check for a
-                 * connecting socket) surface the real outcome: on Windows
-                 * a graceful peer shutdown may report only POLLHUP, and a
-                 * refused connect may report POLLERR without POLLOUT. */
-                return CADB_OK;
-            }
+            /* Let the following send/recv (or SO_ERROR check for a
+             * connecting socket) surface the real outcome: on Windows
+             * a graceful peer shutdown may report only POLLHUP, and a
+             * refused connect may report POLLERR without POLLOUT.
+             * Any other revents also mean "attempt the I/O" rather
+             * than polling again until the deadline. */
+            (void)events;
+            return CADB_OK;
         } else if (rc == SOCKET_ERROR && WSAGetLastError() != WSAEINTR) {
             return CADB_ERR_IO;
         }
@@ -294,9 +295,10 @@ static cadb_err_t io_winsock(SOCKET socket_handle, uint8_t *buffer,
     }
 
     for (;;) {
-        cadb_err_t err = wait_ready(socket_handle,
-                                    send_data ? POLLOUT : POLLIN,
-                                    deadline_ms, cancel);
+        short revents = 0;
+        cadb_err_t err = wait_ready_ex(socket_handle,
+                                       send_data ? POLLOUT : POLLIN,
+                                       deadline_ms, cancel, &revents);
         int n;
 
         if (err != CADB_OK) {
@@ -307,6 +309,12 @@ static cadb_err_t io_winsock(SOCKET socket_handle, uint8_t *buffer,
                       : recv(socket_handle, (char *)buffer, chunk, 0);
         if (n == SOCKET_ERROR) {
             int error = WSAGetLastError();
+            if (!send_data && (revents & (POLLHUP | POLLERR)) != 0 &&
+                (error == WSAEWOULDBLOCK || error == WSAECONNRESET)) {
+                /* Peer shutdown reported via POLLHUP/POLLERR but recv
+                 * has no bytes (or a reset after FIN): end-of-stream. */
+                return CADB_OK;
+            }
             if (error == WSAEINTR || error == WSAEWOULDBLOCK) {
                 continue;
             }
