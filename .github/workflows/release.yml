@@ -208,3 +208,4 @@ jobs:
           SIGNING_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
           SIGNING_PASSWORD: ${{ secrets.GPG_PASSPHRASE }}
         run: bash ./gradlew :cadb-android:publishReleasePublicationToCentralPortalRepository
+# Release packages and Maven Central publishing.
