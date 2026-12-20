@@ -83,8 +83,19 @@ int main(void)
     set_endpoint(&endpoint, "127.0.0.1", ntohs(address.sin_port));
     CHECK(closesocket(listener) == 0);
     listener = INVALID_SOCKET;
-    CHECK(cadb_net_connect(net, &endpoint, 2000u, NULL, &handle) ==
-           CADB_ERR_IO);
+    {
+        cadb_err_t connect_result =
+            cadb_net_connect(net, &endpoint, 2000u, NULL, &handle);
+        if (connect_result != CADB_ERR_IO) {
+            int i;
+            for (i = 0; i < 10 + (int)connect_result; ++i) {
+                fprintf(stderr,
+                        "::error::refused connect returned %d\n",
+                        (int)connect_result);
+            }
+            return 1;
+        }
+    }
     CHECK(handle == CADB_INVALID_SOCKET);
 
     g_phase = 3;
