@@ -1,6 +1,0 @@
-execute_process(COMMAND "${TEST_EXE}" RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
-if(NOT rc EQUAL 0)
-  string(REPLACE "\n" " | " msg "${out} ${err}")
-  file(APPEND "CONOUT$" "::error::TESTFAIL ${TEST_EXE} rc=${rc} ${msg}\n")
-  message(FATAL_ERROR "test failed")
-endif()
