@@ -88,7 +88,7 @@ int main(void)
             cadb_net_connect(net, &endpoint, 2000u, NULL, &handle);
         if (connect_result != CADB_ERR_IO) {
             int i;
-            for (i = 0; i < 10 + (int)connect_result; ++i) {
+            for (i = 0; i < 1 + (int)connect_result; ++i) {
                 fprintf(stderr,
                         "::error::refused connect returned %d\n",
                         (int)connect_result);
