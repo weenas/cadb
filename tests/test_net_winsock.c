@@ -12,13 +12,22 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
-#define CHECK(...)                                                            \
+static int g_phase = 0;
+
+/* On failure, emit one ::error:: annotation per phase number so the
+ * failing phase is visible in the CI job annotation count even when
+ * the full test log is unavailable. */
+#define CHECK(...)                                                             \
     do {                                                                       \
-        if (!(__VA_ARGS__)) {                                                         \
-            fprintf(stderr, "::error::test_net_winsock line %d failed: %s\n", \
-                    __LINE__, #__VA_ARGS__);                                          \
+        if (!(__VA_ARGS__)) {                                                  \
+            int i;                                                             \
+            for (i = 0; i < g_phase; ++i) {                                    \
+                fprintf(stderr,                                                \
+                        "::error::test_net_winsock phase %d line %d: %s\n",   \
+                        g_phase, __LINE__, #__VA_ARGS__);                      \
+            }                                                                  \
             return 1;                                                          \
-        }                                                                      \
+        }                                                                     \
     } while (0)
 
 static void set_endpoint(cadb_endpoint_t *endpoint, const char *host,
@@ -45,6 +54,7 @@ int main(void)
     size_t received = 99u;
     char received_text[8] = {0};
 
+    g_phase = 1;
     config.default_timeout_ms = 500u;
     CHECK(cadb_net_create(&config, &net) == CADB_OK);
 
@@ -53,11 +63,13 @@ int main(void)
            CADB_ERR_INVALID_ARGUMENT);
     CHECK(handle == CADB_INVALID_SOCKET);
 
+    g_phase = 2;
     set_endpoint(&endpoint, "127.0.0.1", 1u);
     CHECK(cadb_net_connect(net, &endpoint, 2000u, NULL, &handle) ==
            CADB_ERR_IO);
     CHECK(handle == CADB_INVALID_SOCKET);
 
+    g_phase = 3;
     CHECK(cadb_cancel_create(&cancel) == CADB_OK);
     cadb_cancel_trigger(cancel);
     CHECK(cadb_net_connect(net, &endpoint, 100u, cancel, &handle) ==
@@ -65,6 +77,7 @@ int main(void)
     CHECK(handle == CADB_INVALID_SOCKET);
     cadb_cancel_destroy(cancel);
 
+    g_phase = 4;
     CHECK(WSAStartup(MAKEWORD(2, 2), &wsa_data) == 0);
     listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     CHECK(listener != INVALID_SOCKET);
@@ -83,6 +96,7 @@ int main(void)
     peer = accept(listener, NULL, NULL);
     CHECK(peer != INVALID_SOCKET);
 
+    g_phase = 5;
     /* No bytes yet: timeout consumes nothing. */
     CHECK(cadb_net_receive_some(net, handle, buffer, sizeof(buffer), 50u,
                                  NULL, &received) == CADB_ERR_TIMEOUT);
@@ -102,6 +116,7 @@ int main(void)
     CHECK(received == 5u);
     CHECK(memcmp(buffer, "hello", 5u) == 0);
 
+    g_phase = 6;
     CHECK(cadb_net_send_all(net, handle, (const uint8_t *)"world", 5u,
                              1000u, NULL) == CADB_OK);
     {
@@ -114,6 +129,7 @@ int main(void)
     }
     CHECK(memcmp(received_text, "world", 5u) == 0);
 
+    g_phase = 7;
     /* Orderly peer shutdown is EOF: CADB_OK with zero bytes. */
     CHECK(closesocket(peer) == 0);
     peer = INVALID_SOCKET;
@@ -122,6 +138,7 @@ int main(void)
                                  NULL, &received) == CADB_OK);
     CHECK(received == 0u);
 
+    g_phase = 8;
     cadb_net_close(net, handle);
     CHECK(closesocket(listener) == 0);
     CHECK(WSACleanup() == 0);
